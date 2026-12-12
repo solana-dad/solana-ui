@@ -21,6 +21,7 @@ dad-vault = { path = "vault" }
 dad-chart = { path = "chart" }
 dad-pool-types = { path = "shared/crates/pool-types", features = ["hub"] }
 dad-quote = { path = "shared/crates/quote" }
+dad-route = { path = "shared/crates/route" }
 dad-signals = { path = "shared/crates/programs" }
 dad-swapbuild = { path = "shared/crates/swapbuild" }
 swapwire = { path = "shared/crates/wire", package = "dad-wire" }

@@ -1486,6 +1486,7 @@ dependencies = [
  "bs58",
  "dad-pool-types",
  "dad-quote",
+ "dad-route",
  "dad-signals",
  "dad-swapbuild",
  "dad-vault",
@@ -1517,6 +1518,10 @@ dependencies = [
  "dad-swapbuild",
  "solana-address",
 ]
+
+[[package]]
+name = "dad-route"
+version = "0.1.0"
 
 [[package]]
 name = "dad-signals"

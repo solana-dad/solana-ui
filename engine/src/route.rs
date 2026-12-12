@@ -1,7 +1,7 @@
 //! **The route**: what a swap pays on the pools the book holds.
 //!
-//! The rules are `getQuote`'s, on the client's book in
-//! place of the server's maps: every pool of the pair and, unless
+//! `dad-route` shares candidate paths, quote chaining and ranking with
+//! `getQuote`. This adapter supplies the client's book: pools of the pair and, unless
 //! `only_direct`, the routes of two steps through wSOL, USDC or USDT, each
 //! step a pool of the book or of the hub window. For one middle mint the best
 //! route is the best first step followed by the best second step on what it
@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use dad_pool_types::hub::{HubKey, HubVenue};
 use dad_pool_types::{FeeFacts, Venue};
 use dad_quote::{Accounts, Clock, Direction, Held, PoolStatic, Query, Quoted, Refusal};
+use dad_route::Mode;
 use dad_swapbuild::plan::threshold;
 use dad_swapbuild::Address;
 
@@ -349,10 +350,8 @@ fn best<'l>(
     for leg in legs {
         match quote_leg(ctx, leg, input, amount, mode) {
             Ok((q, slot)) => {
-                let better = best.as_ref().is_none_or(|(_, b, _)| match mode {
-                    Direction::ExactIn => q.amount > b.amount,
-                    Direction::ExactOut => q.amount < b.amount,
-                });
+                let rank = |amount| dad_route::rank(search_mode(mode), amount, 1);
+                let better = best.as_ref().is_none_or(|(_, b, _)| rank(q.amount) < rank(b.amount));
                 if better {
                     best = Some((leg, q, slot));
                 }
@@ -380,6 +379,13 @@ struct Picked<'a> {
     state_slot: u64,
 }
 
+fn search_mode(direction: Direction) -> Mode {
+    match direction {
+        Direction::ExactIn => Mode::ExactIn,
+        Direction::ExactOut => Mode::ExactOut,
+    }
+}
+
 /// The best route of `ask` on what `book` holds.
 pub fn route(book: &Book, ask: &Ask) -> Result<Route, NoRoute> {
     if ask.input == ask.output {
@@ -395,82 +401,42 @@ pub fn route(book: &Book, ask: &Ask) -> Result<Route, NoRoute> {
     };
     let mut refused: Vec<Refused> = Vec::new();
     let mut candidates = 0usize;
-    let direct = legs(&ctx, ask.input, ask.output, &mut refused);
-    candidates += direct.len();
-    let mut routes: Vec<Vec<Picked<'_>>> = Vec::new();
-    if let Some((leg, q, state_slot)) = best(&ctx, &direct, ask.input, ask.amount, ask.mode, &mut refused) {
-        routes.push(vec![Picked {
-            leg,
-            input: ask.input,
-            output: ask.output,
-            in_amount: if ask.mode == Direction::ExactIn {
-                ask.amount
-            } else {
-                q.amount
-            },
-            quoted: q,
-            state_slot,
-        }]);
-    }
-    let mut two: Vec<(Vec<Leg>, Vec<Leg>, Address)> = Vec::new();
-    if !ask.only_direct && ask.mode == Direction::ExactIn {
-        for m in middles(book, ask) {
-            if m == ask.input || m == ask.output {
-                continue;
-            }
-            // A middle mint is a route only where both of its pairs have a
-            // pool: the refusals of one step without the other say nothing
-            // of this pair.
-            let (mut r1, mut r2) = (Vec::new(), Vec::new());
-            let first = legs(&ctx, ask.input, m, &mut r1);
-            let second = legs(&ctx, m, ask.output, &mut r2);
-            if (first.is_empty() && r1.is_empty()) || (second.is_empty() && r2.is_empty()) {
-                continue;
-            }
-            for r in r1.into_iter().chain(r2) {
-                if !refused.iter().any(|x| x.pool == r.pool) {
-                    refused.push(r);
-                }
-            }
-            if first.is_empty() || second.is_empty() {
-                continue;
-            }
-            candidates += first.len() + second.len();
-            two.push((first, second, m));
+    let mode = search_mode(ask.mode);
+    let middles = if !ask.only_direct && mode == Mode::ExactIn { middles(book, ask) } else { Vec::new() };
+    let paths = dad_route::paths(ask.input, ask.output, middles);
+    let mut inventory = Vec::new();
+    for path in paths {
+        let pairs: Vec<_> = path.windows(2).map(|p| {
+            let mut r = Vec::new();
+            (legs(&ctx, p[0], p[1], &mut r), r)
+        }).collect();
+        // Missing a pair means no route via this middle; do not report
+        // refusals from an unrelated half-route.
+        if pairs.iter().any(|(legs, refused)| legs.is_empty() && refused.is_empty()) {
+            continue;
         }
+        let legs: Vec<_> = pairs.into_iter().map(|(legs, r)| {
+            for r in r {
+                if !refused.iter().any(|old| old.pool == r.pool) { refused.push(r); }
+            }
+            legs
+        }).collect();
+        if legs.iter().any(Vec::is_empty) { continue; }
+        candidates += legs.iter().map(Vec::len).sum::<usize>();
+        inventory.push((path, legs));
     }
-    for (first, second, m) in &two {
-        let Some((l1, q1, slot1)) = best(&ctx, first, ask.input, ask.amount, Direction::ExactIn, &mut refused) else {
-            continue;
-        };
-        let Some((l2, q2, slot2)) = best(&ctx, second, *m, q1.amount, Direction::ExactIn, &mut refused) else {
-            continue;
-        };
-        routes.push(vec![
-            Picked {
-                leg: l1,
-                input: ask.input,
-                output: *m,
-                in_amount: ask.amount,
-                quoted: q1,
-                state_slot: slot1,
-            },
-            Picked {
-                leg: l2,
-                input: *m,
-                output: ask.output,
-                in_amount: q1.amount,
-                quoted: q2,
-                state_slot: slot2,
-            },
-        ]);
-    }
-
-    let end = |r: &Vec<Picked<'_>>| r.last().map_or(0, |s| s.quoted.amount);
-    let chosen = match ask.mode {
-        Direction::ExactIn => routes.into_iter().max_by_key(end),
-        Direction::ExactOut => routes.into_iter().min_by_key(end),
+    let amount = |r: &[Picked<'_>]| match mode {
+        Mode::ExactIn => r.last().unwrap().quoted.amount,
+        Mode::ExactOut => r[0].quoted.amount,
     };
+    let chosen = inventory.iter().filter_map(|(path, pairs)| {
+        dad_route::walk(path, mode, ask.amount, |hop| {
+            let (leg, quoted, state_slot) = best(&ctx, &pairs[hop.index], hop.input, hop.amount, ask.mode, &mut refused)?;
+            let other = quoted.amount;
+            let in_amount = if mode == Mode::ExactIn { hop.amount } else { other };
+            Some((Picked { leg, input: hop.input, output: hop.output, in_amount, quoted, state_slot }, other))
+        })
+    }).min_by_key(|r| dad_route::rank(mode, amount(r), r.len()));
     let Some(chosen) = chosen else {
         if candidates == 0 && refused.is_empty() {
             return Err(NoRoute::NoPool);
@@ -482,7 +448,7 @@ pub fn route(book: &Book, ask: &Ask) -> Result<Route, NoRoute> {
     };
 
     let (in_amount, out_amount) = match ask.mode {
-        Direction::ExactIn => (ask.amount, end(&chosen)),
+        Direction::ExactIn => (ask.amount, amount(&chosen)),
         Direction::ExactOut => (chosen[0].quoted.amount, ask.amount),
     };
     let impact = impact(&ctx, &chosen, ask, in_amount, out_amount);
@@ -549,4 +515,52 @@ fn impact(ctx: &Ctx<'_>, route: &[Picked<'_>], ask: &Ask, in_amount: u64, out_am
         Direction::ExactOut => 1.0 - small_rate / rate,
     };
     i.max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::book::{MarketPools, PoolSnapshot};
+    use dad_pool_types::{Atoms, Closure, State, V4Closure, V4State};
+
+    #[test]
+    fn routes_the_book_forward_but_keeps_exact_out_direct() {
+        let address = |n| Address::new_from_array([n; 32]);
+        let (input, mid, output) = (address(1), address(2), address(3));
+        let pool = |key: Address, a: Address, b: Address, output_reserve| PoolSnapshot {
+            pool: key.to_string(), venue: "RaydiumV4".into(),
+            base_mint: Some(a.to_string()), quote_mint: Some(b.to_string()),
+            pos: Some([10, 0, 0]), closed: false,
+            state: Some(serde_json::to_value(State::RaydiumV4(V4State {
+                coin_reserve: Atoms(100_000), pc_reserve: Atoms(output_reserve),
+                coin_vault: None, pc_vault: None,
+            })).unwrap()),
+            closure: Some(serde_json::to_value(Closure::RaydiumV4(V4Closure {
+                base_vault: address(41).to_string(), quote_vault: address(42).to_string(),
+                base_mint: a.to_string(), quote_mint: b.to_string(),
+                base_decimals: 6, quote_decimals: 6,
+            })).unwrap()),
+            closure_hash: None, closure_pos: Some([10, 0, 0]),
+        };
+        let mut book = Book::new();
+        book.apply_snapshot(&input, &MarketPools {
+            settled: true, pending: vec![], retry_after_ms: None, origin: "local".into(),
+            pools: vec![
+                pool(address(4), input, output, 100_000),
+                pool(address(5), input, mid, 100_000),
+                pool(address(6), mid, output, 200_000),
+            ],
+            configs: Default::default(), mints: Default::default(),
+        });
+        let mut ask = Ask { input, output, amount: 1_000, mode: Direction::ExactIn, slippage_bps: 100, only_direct: false };
+        let best = route(&book, &ask).unwrap();
+        assert_eq!(best.steps.iter().map(|s| s.pool).collect::<Vec<_>>(), [address(5), address(6)]);
+        assert_eq!(best.steps[0].out_amount, best.steps[1].in_amount);
+        ask.only_direct = true;
+        assert_eq!(route(&book, &ask).unwrap().steps[0].pool, address(4));
+        ask.only_direct = false;
+        ask.mode = Direction::ExactOut;
+        let exact_out = route(&book, &ask).unwrap();
+        assert_eq!((exact_out.steps.len(), exact_out.out_amount), (1, ask.amount));
+    }
 }

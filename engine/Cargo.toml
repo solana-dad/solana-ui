@@ -13,6 +13,8 @@ publish.workspace = true
 dad-pool-types.workspace = true
 # Each venue's arithmetic on the state held here.
 dad-quote.workspace = true
+# Direct and two-hop search shared with the solana.dad server.
+dad-route.workspace = true
 # wSOL, USDC, USDT: the middle mints of a two-step route.
 dad-signals.workspace = true
 # The swap program's instruction around one to three legs, unsigned.
