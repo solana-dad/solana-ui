@@ -1,0 +1,20 @@
+//! raze-charts `src/engine/paint`.
+
+pub mod axes;
+pub mod axis_tags;
+pub mod candles;
+pub mod chrome;
+pub mod crosshair;
+pub mod grid;
+pub mod last_price;
+pub mod legend;
+pub mod line_area;
+pub mod marks;
+pub mod pixel;
+pub mod primitives;
+pub mod session;
+pub mod shapes;
+pub mod studies;
+pub mod trading;
+pub mod view;
+pub mod volume;

@@ -1,0 +1,305 @@
+//! **Perp orders**: `buildPerp` builds them on the server, one unsigned
+//! transaction per wallet (the server signs nothing and holds no key); the
+//! device reads each one itself ([`dad_vault::perp`]) and signs on approval,
+//! as it does a swap; the engine sends them and follows each to its landing.
+//!
+//! What lands is an order, not a fill: a Jupiter request or a GMTrade order
+//! that a keeper executes after it lands, at the venue's oracle, within the
+//! order's band. Its fill comes on the market's tape
+//! (`perpFillSubscribe`), as everybody's do.
+
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use dad_swapbuild::Address;
+use tokio::sync::watch;
+
+use crate::engine::Progress;
+
+/// `buildPerp`'s `op`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PerpOp {
+    /// At the mark.
+    Open,
+    /// At `trigger_price` (GMTrade only).
+    Limit,
+    /// `close_bps` of the position, at the mark.
+    Close,
+    /// A take-profit or stop-loss of `close_bps` at `trigger_price`.
+    Tpsl,
+    /// A resting order's new trigger or size.
+    Update,
+    /// A resting order, back.
+    Cancel,
+    /// `amount_usd` of collateral in.
+    Deposit,
+    /// `amount_usd` of collateral out.
+    Withdraw,
+}
+
+impl PerpOp {
+    pub fn wire(self) -> &'static str {
+        match self {
+            PerpOp::Open => "open",
+            PerpOp::Limit => "limit",
+            PerpOp::Close => "close",
+            PerpOp::Tpsl => "tpsl",
+            PerpOp::Update => "update",
+            PerpOp::Cancel => "cancel",
+            PerpOp::Deposit => "deposit",
+            PerpOp::Withdraw => "withdraw",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PerpSide {
+    Long,
+    Short,
+}
+
+impl PerpSide {
+    pub fn wire(self) -> &'static str {
+        match self {
+            PerpSide::Long => "long",
+            PerpSide::Short => "short",
+        }
+    }
+}
+
+/// A take-profit or a stop-loss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    TakeProfit,
+    StopLoss,
+}
+
+/// One perp operation of a wallet, as `buildPerp` takes it. USD figures are
+/// dollars.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PerpAsk {
+    /// The market as `getMarkets` lists it.
+    pub market: String,
+    pub op: PerpOp,
+    pub side: PerpSide,
+    pub collateral_usd: Option<f64>,
+    pub leverage: Option<f64>,
+    pub trigger_price: Option<f64>,
+    pub trigger: Option<Trigger>,
+    pub close_bps: Option<u32>,
+    pub amount_usd: Option<f64>,
+    /// The resting order of a cancel or an update.
+    pub order: Option<String>,
+    /// What the wallet pays the collateral with: `None` for the collateral
+    /// itself (native SOL for wSOL), `SOL`, or a mint.
+    pub funding_mint: Option<String>,
+    /// The asset's price, for a venue whose oracle on chain is older than
+    /// it accepts; ignored where it is fresh.
+    pub mark_price: Option<f64>,
+    pub slippage_bps: u32,
+}
+
+impl PerpAsk {
+    /// An ask of `op` on `market`, nothing else set.
+    pub fn new(market: impl Into<String>, op: PerpOp, side: PerpSide, slippage_bps: u32) -> PerpAsk {
+        PerpAsk {
+            market: market.into(),
+            op,
+            side,
+            collateral_usd: None,
+            leverage: None,
+            trigger_price: None,
+            trigger: None,
+            close_bps: None,
+            amount_usd: None,
+            order: None,
+            funding_mint: None,
+            mark_price: None,
+            slippage_bps,
+        }
+    }
+
+    /// `buildPerp`'s params for `wallet`, bidding `priority_lamports`.
+    pub fn params(&self, wallet: &Address, priority_lamports: u64) -> Value {
+        let mut p = Map::new();
+        p.insert("market".into(), json!(self.market));
+        p.insert("wallet".into(), json!(wallet.to_string()));
+        p.insert("op".into(), json!(self.op.wire()));
+        p.insert("side".into(), json!(self.side.wire()));
+        p.insert("slippageBps".into(), json!(self.slippage_bps));
+        if priority_lamports > 0 {
+            p.insert("prioritizationFeeLamports".into(), json!(priority_lamports));
+        }
+        for (k, v) in [("collateralUsd", self.collateral_usd), ("amountUsd", self.amount_usd)] {
+            if let Some(v) = v {
+                p.insert(k.into(), json!(usd(v)));
+            }
+        }
+        if let Some(l) = self.leverage {
+            p.insert("leverage".into(), json!(decimal(l, 2)));
+        }
+        for (k, v) in [("triggerPrice", self.trigger_price), ("markPrice", self.mark_price)] {
+            if let Some(v) = v.filter(|v| v.is_finite() && *v > 0.).and_then(price) {
+                p.insert(k.into(), json!(v));
+            }
+        }
+        if let Some(t) = self.trigger {
+            p.insert(
+                "trigger".into(),
+                json!(match t {
+                    Trigger::TakeProfit => "tp",
+                    Trigger::StopLoss => "sl",
+                }),
+            );
+        }
+        if let Some(b) = self.close_bps {
+            p.insert("closeBps".into(), json!(b.min(10_000)));
+        }
+        if let Some(o) = &self.order {
+            p.insert("order".into(), json!(o));
+        }
+        if let Some(m) = &self.funding_mint {
+            p.insert("fundingMint".into(), json!(m));
+        }
+        Value::Object(p)
+    }
+}
+
+/// `v` with at most `places` decimals, its trailing zeros dropped.
+fn decimal(v: f64, places: usize) -> String {
+    let s = format!("{v:.places$}");
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        s
+    }
+}
+
+/// Dollars as `buildPerp` reads them: up to six decimals.
+fn usd(v: f64) -> String {
+    decimal(v, 6)
+}
+
+/// A price as `buildPerp` reads it: dollars too, six decimals at most, so a
+/// price under a millionth of a dollar is not one it takes.
+fn price(v: f64) -> Option<String> {
+    Some(usd(v)).filter(|s| s != "0")
+}
+
+/// The mark an open or a limit is sized on.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PerpMark {
+    pub price_usd: f64,
+    /// `doves`, `chainlink` or `client`.
+    pub source: String,
+}
+
+/// `buildPerp`'s `quote`: open and limit.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PerpQuote {
+    pub mark: PerpMark,
+    pub collateral_mint: String,
+    pub collateral_amount: String,
+    pub notional_usd_e6: u64,
+    pub leverage_bps: u64,
+    pub fee_usd_e6: Option<u64>,
+    pub est_liquidation_e6: Option<u64>,
+}
+
+#[derive(Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct PerpAccounts {
+    pub position: Option<String>,
+    /// The request or order the transaction places or closes: what a
+    /// cancel and an update take.
+    pub order: Option<String>,
+}
+
+/// `buildPerp`'s answer.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PerpBuilt {
+    pub transaction: String,
+    pub last_valid_block_height: u64,
+    #[serde(default)]
+    pub accounts: PerpAccounts,
+    pub quote: Option<PerpQuote>,
+    pub venue_form: Option<String>,
+    pub client_order_id: Option<String>,
+}
+
+impl crate::rpc::Http {
+    /// `buildPerp` of `ask` for `wallet`.
+    pub async fn build_perp(&self, wallet: &Address, ask: &PerpAsk, priority_lamports: u64) -> Result<PerpBuilt, String> {
+        self.call("buildPerp", ask.params(wallet, priority_lamports)).await
+    }
+}
+
+/// A perp order on its way: what the window keeps of its build.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Placed {
+    pub accounts: PerpAccounts,
+    pub quote: Option<PerpQuote>,
+    pub venue_form: Option<String>,
+}
+
+/// One wallet's perp order, as [`crate::Engine::perp`] follows it.
+pub struct PerpWatch {
+    pub progress: watch::Receiver<Progress>,
+    /// What its build said, once it built.
+    pub placed: watch::Receiver<Option<Placed>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_params_are_buildperps() {
+        let mut a = PerpAsk::new("7xS2", PerpOp::Open, PerpSide::Long, 100);
+        a.collateral_usd = Some(10.);
+        a.leverage = Some(2.5);
+        a.mark_price = Some(0.0000123456);
+        a.funding_mint = Some("SOL".into());
+        let p = a.params(&Address::default(), 20_000);
+        assert_eq!(p["op"], "open");
+        assert_eq!(p["side"], "long");
+        assert_eq!(p["collateralUsd"], "10");
+        assert_eq!(p["leverage"], "2.5");
+        assert_eq!(p["markPrice"], "0.000012");
+        assert_eq!(p["prioritizationFeeLamports"], 20_000);
+        assert_eq!(p["fundingMint"], "SOL");
+        assert!(p.get("triggerPrice").is_none() && p.get("closeBps").is_none());
+
+        let mut t = PerpAsk::new("M", PerpOp::Tpsl, PerpSide::Short, 50);
+        t.trigger = Some(Trigger::StopLoss);
+        t.trigger_price = Some(123.456789123);
+        t.close_bps = Some(20_000);
+        let p = t.params(&Address::default(), 0);
+        assert_eq!((p["trigger"].as_str(), p["triggerPrice"].as_str()), (Some("sl"), Some("123.456789")));
+        assert_eq!(p["closeBps"], 10_000);
+        assert!(p.get("prioritizationFeeLamports").is_none());
+
+        // Under a millionth: no price it takes.
+        t.mark_price = Some(4e-7);
+        assert!(t.params(&Address::default(), 0).get("markPrice").is_none());
+    }
+
+    #[test]
+    fn an_answer_is_read() {
+        let b: PerpBuilt = serde_json::from_value(json!({
+            "transaction": "AQ==", "lastValidBlockHeight": 433470002, "txVersion": 0,
+            "accounts": {"order": "A4sg", "position": "9kLu"},
+            "quote": {"collateralAmount": "90746034", "collateralMint": "So11111111111111111111111111111111111111112",
+                "collateralUsdE6": 10000000, "estLiquidationE6": 55760012, "feeUsdE6": 12000, "leverageBps": 20000,
+                "mark": {"priceE6": 110197653, "priceUsd": 110.197653, "publishTime": 1791674052, "slot": 455432682, "source": "doves"},
+                "notionalUsdE6": 20000000},
+            "venueForm": "keeper: the request lands now and a keeper executes it; cancellable after 45 s"
+        }))
+        .unwrap();
+        assert_eq!(b.accounts.order.as_deref(), Some("A4sg"));
+        let q = b.quote.unwrap();
+        assert_eq!((q.mark.source.as_str(), q.notional_usd_e6, q.fee_usd_e6), ("doves", 20_000_000, Some(12_000)));
+    }
+}

@@ -1,0 +1,39 @@
+# solana-ui: a desktop trading app for Solana, in Rust (GPUI).
+#
+# The crates shared with solana.dad (pool layouts, quotes, program ids, swap
+# builders, the wire format) come from the public solana-dad/shared repo,
+# checked out as the `shared/` git submodule. It is its own workspace, so it
+# is excluded here.
+[workspace]
+resolver = "2"
+members = ["vault", "engine", "chart", "app"]
+exclude = ["shared"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+dad-desktop-engine = { path = "engine" }
+dad-vault = { path = "vault" }
+dad-chart = { path = "chart" }
+dad-pool-types = { path = "shared/crates/pool-types", features = ["hub"] }
+dad-quote = { path = "shared/crates/quote" }
+dad-signals = { path = "shared/crates/programs" }
+dad-swapbuild = { path = "shared/crates/swapbuild" }
+swapwire = { path = "shared/crates/wire", package = "dad-wire" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+
+# The dependencies are built optimised in dev too, once; the workspace's own
+# crates stay quick to rebuild. Unoptimised, GPUI's layout, text and paint
+# take a debug build's window far below the screen's refresh rate, and
+# Argon2 over 64 MiB would take half a minute per unlock.
+[profile.dev.package."*"]
+opt-level = 3

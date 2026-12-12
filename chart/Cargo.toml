@@ -1,0 +1,20 @@
+[package]
+name = "dad-chart"
+version = "0.1.0"
+description = "The desktop's financial chart: a Rust port of raze-charts' financial widget, painted through a Canvas 2D-shaped trait"
+edition.workspace = true
+rust-version.workspace = true
+# raze-charts is MIT (LICENSE-raze-charts); the port keeps its notice.
+license = "MIT"
+publish.workspace = true
+
+[dependencies]
+# Calendar ticks, countdowns and labels in an IANA zone (raze-charts reads
+# the offsets off Intl; here the tz database is compiled in).
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
+# The machine's own IANA zone id (`util::time::zone::local_time_zone_id`).
+iana-time-zone = "0.1"
+# Saved layouts (drawings, studies, view) and study inputs.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"

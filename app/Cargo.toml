@@ -1,0 +1,34 @@
+[package]
+name = "dad-desktop"
+version = "0.1.1"
+description = "solana-ui: a desktop Solana trading app, routed, built and signed on the trader's machine"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "solana-ui"
+path = "src/main.rs"
+
+[dependencies]
+dad-desktop-engine.workspace = true
+# The chart: raze-charts' financial widget, ported (MIT).
+dad-chart.workspace = true
+# GPUI, gpui-base and gpui-component in one pin: gpui-kit names the GPUI
+# release its components are built on. Exact, because GPUI's API moves
+# between minor releases.
+gpui-kit = "=0.7.1"
+# The chart's time axis, in the trader's time zone.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# desktop.json: the theme, the sidebar, the slippage, the recents.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
+# Passwords and keys typed into the window, zeroed once handed to the device.
+zeroize = "1"
+# The Tracker's actions as the system's notifications, the window in the
+# background: Windows' toasts, the macOS notification centre, D-Bus.
+notify-rust = "4"
+# The window's icon, decoded from the mark's PNG: the version GPUI's own
+# icon field takes.
+image = { version = "0.25", default-features = false, features = ["png"] }
