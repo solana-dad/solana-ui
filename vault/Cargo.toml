@@ -8,13 +8,29 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Program ids and the wSOL ATA come from the crates that build the swaps, so a
+# The token programs, their associated accounts and wSOL.
+dad-token.workspace = true
+# The venues the app builds swaps on: their modules name their programs, so a
 # venue the builder learns is one the signer accepts on the next build.
-dad-signals.workspace = true
-dad-swapbuild.workspace = true
+dad-venue.workspace = true
+dad-venue-pumpfun.workspace = true
+dad-venue-pumpswap.workspace = true
+dad-venue-raydium-v4.workspace = true
+dad-venue-raydium-cpmm.workspace = true
+dad-venue-raydium-clmm.workspace = true
+dad-venue-raydium-launchlab.workspace = true
+dad-venue-meteora-dbc.workspace = true
+dad-venue-meteora-damm-v1.workspace = true
+dad-venue-meteora-damm-v2.workspace = true
+dad-venue-meteora-dlmm.workspace = true
+dad-venue-moonit.workspace = true
+dad-venue-orca-whirlpool.workspace = true
+dad-venue-heaven.workspace = true
+# The rent cap the assembler allows the venues inside a swap.
+dad-assembler.workspace = true
 # The `swap` program's wire, parsed with the program's own parser: the signer
 # reads the claims the program holds the wallet to.
-swapwire = { workspace = true, features = ["alloc"] }
+dad-wire = { workspace = true, features = ["alloc"] }
 solana-address = { version = "~2.6.1", default-features = false, features = ["std", "copy"] }
 argon2 = { version = "0.5", features = ["zeroize"] }
 chacha20poly1305 = "0.10"
@@ -31,6 +47,6 @@ tokio = { version = "1", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
 sha2 = "0.10"
-dad-pool-types.workspace = true
-solana-hash = "~4.5"
+# The instructions and wires the tests sign.
+dad-tx.workspace = true
 solana-instruction = { version = "~3.4", default-features = false, features = ["std"] }

@@ -735,8 +735,8 @@ mod tests {
 
     #[test]
     fn a_send_waits_in_a_review_of_its_own_and_the_swap_path_refuses_it() {
-        use dad_swapbuild::ix::tx::{system_transfer_ix, unsigned_v0_wire};
-        use dad_swapbuild::{Address, Hash};
+        use crate::testing::{system_transfer_ix, unsigned_v0_wire};
+        use solana_address::Address;
         let d = Device::open_with(temp("send"), Settings::default(), TEST_KDF);
         d.create(Zeroizing::new("correct horse".into()));
         wait(&d, |v| v.unlocked);
@@ -744,7 +744,7 @@ mod tests {
         let mine = wait(&d, |v| !v.wallets.is_empty()).wallets[0].address.clone();
         let me: Address = mine.parse().unwrap();
         let to = Address::from_str_const("B63AfSbthvDfR62VQ2pFG8k12c2nN7zztLgWKrRyALeH");
-        let wire = unsigned_v0_wire(&me, &[system_transfer_ix(&me, &to, 42)], Hash::new_from_array([7; 32])).unwrap();
+        let wire = unsigned_v0_wire(&me, &[system_transfer_ix(&me, &to, 42)], [7; 32]).unwrap();
 
         let rx = d.sign(vec![(mine.clone(), wire.clone())]);
         assert!(matches!(rx.blocking_recv().unwrap()[0], Err(VaultError::Refused(_))));

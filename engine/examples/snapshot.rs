@@ -9,12 +9,10 @@
 //! ```
 
 use dad_desktop_engine::book::Book;
-use dad_desktop_engine::build::{build, BuildAsk};
+use dad_desktop_engine::build::{build, trader_reads, BuildAsk};
 use dad_desktop_engine::route::{route, ROUTE_MIDDLES};
 use dad_desktop_engine::rpc::Http;
 use dad_desktop_engine::{Address, Ask, Config, Connection, Direction, USDC, USDT, WSOL};
-use dad_swapbuild::native::{Priority, PriorityFee, PriorityFeeSource};
-use dad_swapbuild::swap::SwapDeploy;
 
 fn mint(s: &str) -> Address {
     match s.to_ascii_uppercase().as_str() {
@@ -58,18 +56,13 @@ async fn main() -> Result<(), String> {
         let page = http.market(&m).await?;
         let pools = page.pools.ok_or("no pools section")?;
         println!(
-            "{m}: {} pools, settled {}, origin {}, {} configs",
+            "{m}: {} pools, settled {}, origin {}",
             pools.pools.len(),
             pools.settled,
             pools.origin,
-            pools.configs.len()
         );
         let t = book.apply_snapshot(&m, &pools);
-        if !t.wanted.is_empty() {
-            for (k, a) in http.accounts(&t.wanted).await? {
-                book.set_account(k, a);
-            }
-        }
+        read(&http, &mut book, t.wanted).await?;
         if i <= 2 {
             for mid in book.middles(&m, ROUTE_MIDDLES) {
                 if !markets.contains(&mid) {
@@ -86,16 +79,21 @@ async fn main() -> Result<(), String> {
         book.hub.pools().len(),
         book.hub_live()
     );
-    for (k, a) in http.accounts(&[SwapDeploy::DADMM.config]).await? {
-        book.set_account(k, a);
-    }
+    let t = book.settle();
+    read(&http, &mut book, t.wanted).await?;
+    let config = Address::new_from_array(dad_desktop_engine::dad_wire::consts::CONFIG_PDA);
+    let program_data = Address::new_from_array(dad_desktop_engine::dad_wire::consts::PROGRAM_DATA);
+    read(&http, &mut book, vec![config, dad_desktop_engine::dad_token::address::RENT_SYSVAR]).await?;
+    let program_bytes = http.account_len(&program_data).await?.and_then(|n| u32::try_from(n).ok());
+    book.read_deploy(program_bytes);
+    println!("deploy: {}", if book.deploy.is_some() { "read" } else { "not read" });
 
     let r = match route(&book, &ask) {
         Ok(r) => r,
         Err(e) => {
             println!("no route: {}", e.label());
             for r in e.refusals() {
-                println!("  {} {}: {}", r.label, r.pool, r.refusal.detail());
+                println!("  {} {}: {}", r.label, r.pool, r.refusal);
             }
             return Ok(());
         }
@@ -116,49 +114,59 @@ async fn main() -> Result<(), String> {
 
     let Some(user) = user else { return Ok(()) };
     let blockhash = http.blockhash().await?;
+    let reads = trader_reads(&book, &r, &user);
+    let trader_accounts = if reads.is_empty() { Vec::new() } else { http.accounts(&reads).await? };
     let built = build(
         &book,
         &r,
         &BuildAsk {
             user,
-            user_accounts: Vec::new(),
-            priority: Some(Priority {
-                fee: PriorityFee::Lamports(cfg.priority_lamports),
-                source: PriorityFeeSource::Client,
-                max_lamports: None,
-            }),
-            tx_version: None,
+            known: Vec::new(),
+            trader_accounts,
+            priority_lamports: cfg.priority_lamports,
+            version: None,
             blockhash,
-            rent_lamports_per_byte: dad_swapbuild::tx::RENT_LAMPORTS_PER_BYTE,
         },
     )
     .map_err(|e| format!("build: {e}"))?;
     println!(
         "built: {:?}, {} bytes, CU limit {}",
-        built.tx_version, built.wire_bytes, built.compute_unit_limit
+        built.version,
+        built.wire.len(),
+        built.compute_units
     );
     // What the signing device reads in the bytes, and would show the trader.
-    {
-        use base64::Engine as _;
-        let wire = base64::engine::general_purpose::STANDARD
-            .decode(&built.transaction)
-            .map_err(|e| e.to_string())?;
-        match dad_desktop_engine::dad_vault::sign::inspect(
-            &user.to_bytes(),
-            &wire,
-            &dad_desktop_engine::dad_vault::Policy::default(),
-        ) {
-            Ok(s) => println!("device: {s:?}"),
-            Err(e) => println!("device refuses: {e}"),
-        }
+    match dad_desktop_engine::dad_vault::sign::inspect(
+        &user.to_bytes(),
+        &built.wire,
+        &dad_desktop_engine::dad_vault::Policy::default(),
+    ) {
+        Ok(s) => println!("device: {s:?}"),
+        Err(e) => println!("device refuses: {e}"),
     }
-    let sim = http.simulate(&built.transaction).await?;
+    let transaction = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(&built.wire)
+    };
+    let sim = http.simulate(&transaction).await?;
     println!(
         "simulation: err {:?}, units {:?}",
         sim.err, sim.units_consumed
     );
     for l in sim.logs.unwrap_or_default().iter().rev().take(12).rev() {
         println!("  {l}");
+    }
+    Ok(())
+}
+
+/// The accounts the book wants, read until it wants no more.
+async fn read(http: &Http, book: &mut Book, mut wanted: Vec<Address>) -> Result<(), String> {
+    for _ in 0..8 {
+        if wanted.is_empty() {
+            break;
+        }
+        let got = http.accounts(&wanted).await?;
+        wanted = book.set_accounts(got).wanted;
     }
     Ok(())
 }

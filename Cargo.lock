@@ -1453,6 +1453,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dad-assembler"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-num",
+ "dad-search",
+ "dad-token",
+ "dad-tx",
+ "dad-venue",
+ "dad-wire",
+]
+
+[[package]]
 name = "dad-chart"
 version = "0.1.0"
 dependencies = [
@@ -1461,6 +1474,14 @@ dependencies = [
  "iana-time-zone",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dad-decode"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "solana-address",
 ]
 
 [[package]]
@@ -1484,12 +1505,17 @@ version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "bs58",
- "dad-pool-types",
- "dad-quote",
- "dad-route",
- "dad-signals",
- "dad-swapbuild",
+ "dad-assembler",
+ "dad-frame",
+ "dad-search",
+ "dad-token",
+ "dad-tx",
  "dad-vault",
+ "dad-venue",
+ "dad-venue-pumpfun",
+ "dad-venue-pumpswap",
+ "dad-wire",
+ "ed25519-dalek",
  "futures-util",
  "reqwest",
  "rustls",
@@ -1497,55 +1523,56 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "zeroize",
 ]
 
 [[package]]
-name = "dad-pool-types"
+name = "dad-frame"
 version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
 dependencies = [
- "base64 0.22.1",
- "bs58",
- "serde",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "dad-quote"
-version = "0.1.0"
-dependencies = [
- "dad-pool-types",
- "dad-signals",
- "dad-swapbuild",
- "solana-address",
-]
-
-[[package]]
-name = "dad-route"
-version = "0.1.0"
-
-[[package]]
-name = "dad-signals"
-version = "0.1.0"
-dependencies = [
- "solana-address",
-]
-
-[[package]]
-name = "dad-swapbuild"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "dad-pool-types",
- "dad-signals",
+ "dad-venue",
  "dad-wire",
  "serde",
- "sha2 0.10.9",
+ "serde_json",
+]
+
+[[package]]
+name = "dad-num"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+
+[[package]]
+name = "dad-search"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-num",
+ "dad-token",
+ "dad-tx",
+ "dad-venue",
+]
+
+[[package]]
+name = "dad-token"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-venue",
+ "dad-wire",
+]
+
+[[package]]
+name = "dad-tx"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-frame",
+ "dad-token",
+ "dad-venue",
+ "serde",
  "solana-address",
- "solana-hash",
  "solana-instruction",
- "solana-message",
- "solana-transaction",
- "wincode",
 ]
 
 [[package]]
@@ -1556,9 +1583,23 @@ dependencies = [
  "base64 0.22.1",
  "bs58",
  "chacha20poly1305",
- "dad-pool-types",
- "dad-signals",
- "dad-swapbuild",
+ "dad-assembler",
+ "dad-token",
+ "dad-tx",
+ "dad-venue",
+ "dad-venue-heaven",
+ "dad-venue-meteora-damm-v1",
+ "dad-venue-meteora-damm-v2",
+ "dad-venue-meteora-dbc",
+ "dad-venue-meteora-dlmm",
+ "dad-venue-moonit",
+ "dad-venue-orca-whirlpool",
+ "dad-venue-pumpfun",
+ "dad-venue-pumpswap",
+ "dad-venue-raydium-clmm",
+ "dad-venue-raydium-cpmm",
+ "dad-venue-raydium-launchlab",
+ "dad-venue-raydium-v4",
  "dad-wire",
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -1566,7 +1607,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "solana-address",
- "solana-hash",
  "solana-instruction",
  "subtle",
  "tokio",
@@ -1574,8 +1614,179 @@ dependencies = [
 ]
 
 [[package]]
+name = "dad-venue"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-num",
+ "dad-wire",
+ "solana-address",
+ "solana-instruction",
+]
+
+[[package]]
+name = "dad-venue-heaven"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+]
+
+[[package]]
+name = "dad-venue-meteora-damm-v1"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+]
+
+[[package]]
+name = "dad-venue-meteora-damm-v2"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-frame",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+ "serde",
+]
+
+[[package]]
+name = "dad-venue-meteora-dbc"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-frame",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+ "serde",
+]
+
+[[package]]
+name = "dad-venue-meteora-dlmm"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+]
+
+[[package]]
+name = "dad-venue-moonit"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-frame",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+ "serde",
+]
+
+[[package]]
+name = "dad-venue-orca-whirlpool"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+]
+
+[[package]]
+name = "dad-venue-pumpfun"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-frame",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+ "serde",
+]
+
+[[package]]
+name = "dad-venue-pumpswap"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-frame",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+ "serde",
+]
+
+[[package]]
+name = "dad-venue-raydium-clmm"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+]
+
+[[package]]
+name = "dad-venue-raydium-cpmm"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-frame",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+ "serde",
+]
+
+[[package]]
+name = "dad-venue-raydium-launchlab"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-frame",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+ "serde",
+]
+
+[[package]]
+name = "dad-venue-raydium-v4"
+version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
+dependencies = [
+ "dad-decode",
+ "dad-frame",
+ "dad-num",
+ "dad-token",
+ "dad-venue",
+ "serde",
+]
+
+[[package]]
 name = "dad-wire"
 version = "0.1.0"
+source = "git+https://github.com/solana-dad/router?rev=0c24c3b78b964c74fbad701776069506a1a7388a#0c24c3b78b964c74fbad701776069506a1a7388a"
 
 [[package]]
 name = "darling"
@@ -6783,17 +6994,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bf8209ece2bd9f1450e672858ffc0e5c8c786ff6916d2a862b126dd0128f380f"
 
 [[package]]
-name = "solana-hash"
-version = "4.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f4c847893a2ea50b4ae3ca723b124e07cd0544fecea3598f785168f9b78333f"
-dependencies = [
- "five8",
- "solana-sanitize",
- "wincode",
-]
-
-[[package]]
 name = "solana-instruction"
 version = "3.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6812,22 +7012,6 @@ checksum = "3b7d34343838343a3755b7dfb1e438d94c6db2263b519cfe3c2257af932b6e93"
 dependencies = [
  "num-traits",
  "solana-program-error",
-]
-
-[[package]]
-name = "solana-message"
-version = "4.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e29e655f222a3a64145fedceacdca3e696ba7aded1dbd5391aa09d5fbfba53c"
-dependencies = [
- "solana-address",
- "solana-hash",
- "solana-instruction",
- "solana-sanitize",
- "solana-sdk-ids",
- "solana-short-vec",
- "solana-transaction-error",
- "wincode",
 ]
 
 [[package]]
@@ -6850,76 +7034,6 @@ name = "solana-sanitize"
 version = "3.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dcf09694a0fc14e5ffb18f9b7b7c0f15ecb6eac5b5610bf76a1853459d19daf9"
-
-[[package]]
-name = "solana-sdk-ids"
-version = "3.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "def234c1956ff616d46c9dd953f251fa7096ddbaa6d52b165218de97882b7280"
-dependencies = [
- "solana-address",
-]
-
-[[package]]
-name = "solana-short-vec"
-version = "3.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d8250a4495aad49ad20556a607da53bdcb20de78da10b65afbf918b7f1de647"
-dependencies = [
- "wincode",
-]
-
-[[package]]
-name = "solana-signature"
-version = "3.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0364c7577c3c82a693ce28a1febc8d1b5d1b0a175fdc2114ae6186b69effe1e"
-dependencies = [
- "five8",
- "solana-sanitize",
- "wincode",
-]
-
-[[package]]
-name = "solana-signer"
-version = "3.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "520bd6021163ee517f4bdc7ae03ded904f97e11320001ba0b3355f45eb14f558"
-dependencies = [
- "solana-pubkey",
- "solana-signature",
- "solana-transaction-error",
-]
-
-[[package]]
-name = "solana-transaction"
-version = "4.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8008008a75246adaf8b67411093a6d78db8232c74b00eff6041fd1da73679e7"
-dependencies = [
- "solana-address",
- "solana-hash",
- "solana-instruction",
- "solana-instruction-error",
- "solana-message",
- "solana-sanitize",
- "solana-sdk-ids",
- "solana-short-vec",
- "solana-signature",
- "solana-signer",
- "solana-transaction-error",
- "wincode",
-]
-
-[[package]]
-name = "solana-transaction-error"
-version = "3.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "054e54d15164b0c34cb744600a1a0330e9fd97a12d979f2eb95904c807a07713"
-dependencies = [
- "solana-instruction-error",
- "solana-sanitize",
-]
 
 [[package]]
 name = "spin"

@@ -11,7 +11,7 @@
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use dad_swapbuild::Address;
+use dad_venue::Address;
 use tokio::sync::watch;
 
 use crate::engine::Progress;

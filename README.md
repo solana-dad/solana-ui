@@ -34,15 +34,15 @@ You need Rust (the version in `Cargo.toml`'s `rust-version` or newer, from
 [rustup](https://rustup.rs)) and git.
 
 ```sh
-git clone --recurse-submodules https://github.com/solana-dad/solana-ui
+git clone https://github.com/solana-dad/solana-ui
 cd solana-ui
 cargo run --release -p dad-desktop
 ```
 
 The binary is `target/release/solana-ui` (`solana-ui.exe` on Windows).
-`--recurse-submodules` brings `shared/`, the route and build crates
-([solana-dad/shared](https://github.com/solana-dad/shared)); in a clone made
-without it, run `git submodule update --init`.
+Cargo fetches the route search, the venues and the transaction build from
+[solana-dad/router](https://github.com/solana-dad/router), at the revision
+`Cargo.toml` pins.
 
 System packages for the window:
 
@@ -102,7 +102,6 @@ whatever asked for it.
 | `dad-desktop-engine` | `engine/` | The book (pools, accounts, hub), the route, the build, the runtime that keeps them and sends what the device signed, the connection |
 | `dad-chart` | `chart/` | The chart: [raze-charts](https://github.com/razedotbot/raze-charts)' financial widget (MIT), ported to Rust |
 | `dad-desktop` | `app/` | The window (binary `solana-ui`) |
-| | `shared/` | Submodule: solana.dad's shared crates (pool types, quote, swap build, wire format, program ids) |
 
 Checks:
 

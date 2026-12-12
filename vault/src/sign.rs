@@ -8,7 +8,7 @@
 //! - it is legacy, v0 or v1, and the bytes are exactly one transaction;
 //! - the wallet is the fee payer (key 0) and the only signer;
 //! - it carries exactly one instruction of the `swap` program
-//!   (`DADMMjfNnY6z8H9h9RfHZ9tfarBySsj4Yb65qLyKJDAD`, `swapwire::consts`), and
+//!   (`DADMMjfNnY6z8H9h9RfHZ9tfarBySsj4Yb65qLyKJDAD`, `dad_wire::consts`), and
 //!   that instruction, read with the program's own parser, says:
 //!   - account 0 is the wallet and account 1 the deploy's config;
 //!   - the wire passes the program's static checks;
@@ -17,8 +17,8 @@
 //!     the source mint, and so is the destination;
 //!   - no other account of the wallet may go down, except the wallet's
 //!     lamports by at most the rent the venues may charge in the CPI;
-//!   - every venue step calls a venue `buildSwap` builds for
-//!     ([`dad_swapbuild::venue::Venue::ALL`]);
+//!   - every venue step calls a venue the engine builds for
+//!     ([`crate::venues::ALL`]);
 //!   - the slippage the program allows is at most [`Policy::max_slippage_bps`];
 //! - every other instruction is one of: Compute Budget, the Associated
 //!   Token Account program (create, create-idempotent, paid by the wallet),
@@ -31,9 +31,9 @@
 //! - the priority fee is at most [`Policy::max_priority_lamports`]: unit
 //!   price times limit in legacy and v0, the header's total in v1.
 //!
-//! Those are the instructions `dad-swapbuild` emits (`swap.rs`: the ATA
+//! Those are the instructions the router's `dad-assembler` emits (the ATA
 //! creates, the accumulator inits, the wrap, the one `swap` instruction, the
-//! closes; `tx.rs`: the compute budget). What a drain needs (a transfer to
+//! closes, the compute budget). What a drain needs (a transfer to
 //! someone else, an approval, a close that pays someone else, a program nobody
 //! named, a venue called directly, a fee, a recipient that is not the wallet)
 //! is refused in words, and so is a Jito tip: the app never asks for one.
@@ -55,15 +55,19 @@
 //! most) this, receive at least that. What they do not say is whether the
 //! price is fair: that is the quote's, and a prompt shows it.
 
-use dad_signals::pubkeys::{ATA_PROGRAM, COMPUTE_BUDGET, SYSTEM, TOKEN, TOKEN_2022, WSOL_MINT};
-use dad_swapbuild::venue::Venue;
+use dad_token::address::{
+    ASSOCIATED_TOKEN_PROGRAM as ATA_PROGRAM, COMPUTE_BUDGET_PROGRAM as COMPUTE_BUDGET,
+    SYSTEM_PROGRAM as SYSTEM, TOKEN_2022_PROGRAM as TOKEN_2022, TOKEN_PROGRAM as TOKEN,
+    WRAPPED_SOL_MINT as WSOL_MINT,
+};
+use dad_wire::consts::{CONFIG_PDA, PROGRAM_ID};
+use dad_wire::wire::{StepKind, SwapView};
 use ed25519_dalek::{Signer, SigningKey};
 use serde::Serialize;
 use solana_address::Address;
-use swapwire::consts::{CONFIG_PDA, PROGRAM_ID};
-use swapwire::wire::{StepKind, SwapView};
 
 use crate::perp::{self, PerpOrder, PerpVenue};
+use crate::venues::{self, ata};
 use crate::VaultError;
 
 /// What the signer allows beyond the shape of a swap.
@@ -87,8 +91,8 @@ impl Default for Policy {
 }
 
 /// The most the venues may take from the wallet's lamports inside the swap,
-/// besides a SOL side: `dad_swapbuild::swap::PAYER_RENT_CAP`, 0.1 SOL.
-const MAX_RENT_ALLOWANCE: u64 = dad_swapbuild::swap::PAYER_RENT_CAP;
+/// besides a SOL side: the assembler's `PAYER_RENT_CAP`, 0.1 SOL.
+const MAX_RENT_ALLOWANCE: u64 = dad_assembler::PAYER_RENT_CAP;
 
 const SIGNATURE_LEN: usize = 64;
 /// The runtime's compute-unit limit when a transaction sets none: per instruction, and in all.
@@ -106,7 +110,12 @@ const MASK_KNOWN: u32 =
     MASK_PRIORITY_FEE | MASK_COMPUTE_UNIT_LIMIT | MASK_LOADED_ACCOUNTS | MASK_HEAP_SIZE;
 
 /// `init_user_volume_accumulator`, the same eight bytes on Pump.fun and PumpSwap.
-const INIT_ACCUMULATOR: [u8; 8] = dad_swapbuild::ix::pumpswap::INIT_USER_VOLUME_ACCUMULATOR;
+const INIT_ACCUMULATOR: [u8; 8] = dad_venue_pumpswap::program::instruction::INIT_USER_VOLUME_ACCUMULATOR;
+const _: () = assert!(matches!(
+    (INIT_ACCUMULATOR, dad_venue_pumpfun::program::instruction::INIT_USER_VOLUME_ACCUMULATOR),
+    ([a0, a1, a2, a3, a4, a5, a6, a7], [b0, b1, b2, b3, b4, b5, b6, b7])
+        if a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7
+));
 
 pub(crate) fn bad(why: &str) -> VaultError {
     VaultError::BadTransaction(why.to_string())
@@ -533,8 +542,7 @@ fn judge(payer: &[u8; 32], tx: &Wire<'_>, policy: &Policy) -> Result<Summary, Va
         return Err(refuse("it does nothing"));
     }
 
-    let wsol_account =
-        dad_swapbuild::pda::ata(&Address::from(*payer), &TOKEN, &WSOL_MINT).to_bytes();
+    let wsol_account = ata(&Address::from(*payer), &TOKEN, &WSOL_MINT);
     let (compute_budget, system, ata_program) = (
         COMPUTE_BUDGET.to_bytes(),
         SYSTEM.to_bytes(),
@@ -542,8 +550,8 @@ fn judge(payer: &[u8; 32], tx: &Wire<'_>, policy: &Policy) -> Result<Summary, Va
     );
     let (token, token_2022) = (TOKEN.to_bytes(), TOKEN_2022.to_bytes());
     let pumps = [
-        dad_signals::pubkeys::PUMPFUN.to_bytes(),
-        dad_signals::pubkeys::PUMPSWAP.to_bytes(),
+        dad_venue_pumpfun::program::PROGRAM.to_bytes(),
+        dad_venue_pumpswap::program::PROGRAM.to_bytes(),
     ];
 
     let mut budget = Budget::default();
@@ -625,7 +633,7 @@ fn judge(payer: &[u8; 32], tx: &Wire<'_>, policy: &Policy) -> Result<Summary, Va
                 )));
             }
             match tx.account(ix, 1) {
-                Some(to) if *to == wsol_account => {}
+                Some(to) if Some(*to) == wsol_account => {}
                 Some(to) => {
                     return Err(refuse(format!(
                         "instruction {n} sends SOL to {}, not to this wallet's wSOL account",
@@ -658,7 +666,7 @@ fn judge(payer: &[u8; 32], tx: &Wire<'_>, policy: &Policy) -> Result<Summary, Va
                     let wallet = Address::from(*payer);
                     let ours = match (tx.account(ix, 1), tx.account(ix, 2)) {
                         (Some(mint), Some(to)) => {
-                            *to == dad_swapbuild::pda::ata(&wallet, &token_program, &Address::from(*mint)).to_bytes()
+                            Some(*to) == ata(&wallet, &token_program, &Address::from(*mint))
                         }
                         _ => false,
                     };
@@ -818,7 +826,7 @@ fn judge_swap(
         let account = key(c.acct_ix).ok_or_else(|| refuse("a claim names no account"))?;
         // Whose account the claim is on: the wallet itself, or the wallet's
         // token account of the gate's mint.
-        let side = |c: &swapwire::wire::Claim| -> Result<Option<[u8; 32]>, VaultError> {
+        let side = |c: &dad_wire::wire::Claim| -> Result<Option<[u8; 32]>, VaultError> {
             if account == *payer {
                 return Ok(None);
             }
@@ -833,7 +841,7 @@ fn judge_swap(
             let m = Address::from(mint);
             let own = [TOKEN, TOKEN_2022]
                 .iter()
-                .any(|tp| dad_swapbuild::pda::ata(&owner, tp, &m).to_bytes() == account);
+                .any(|tp| ata(&owner, tp, &m) == Some(account));
             if !own {
                 return Err(refuse(format!(
                     "the swap's end {} is not this wallet's token account of {}",
@@ -884,13 +892,13 @@ fn judge_swap(
                 .program_meta()
                 .and_then(|m| key(m.index()))
                 .ok_or_else(|| refuse("a step names no program"))?;
-            let venue = Venue::from_program(&Address::from(program)).ok_or_else(|| {
+            let venue = venues::of_program(&Address::from(program)).ok_or_else(|| {
                 refuse(format!(
                     "a step calls {}, not a venue this signer knows",
                     b58(&program)
                 ))
             })?;
-            venues.push(venue.name().to_string());
+            venues.push(venue.info().name.to_string());
         }
     }
     if venues.is_empty() {

@@ -1,281 +1,163 @@
-//! The signer against transactions `buildSwap` itself makes: `dad-swapbuild`'s
-//! swap form on the closures of mainnet pools (copied from `shared/swapbuild/tests/fixtures` in solana.dad, at the rev the vault pins)
-//! and the deploy's config as the chain holds it. What `buildSwap` returns is
-//! signed and the signature verifies, in v0 and in v1; the drains a page could
-//! ask for, around the swap or inside it, are not.
-
-use std::collections::HashMap;
+//! The signer against the transactions the engine builds: the router's
+//! search and assembler on mainnet pools recorded with the `record` example
+//! (`fixtures/markets.json`: a Pump.fun curve, a PumpSwap pool, a Raydium
+//! CPMM pool, the Orca USDC/SOL pool of the hub window, the `swap`
+//! program's config as the chain holds it). What the engine builds is signed
+//! and the signature verifies, in v0 and in v1; the drains a page could ask
+//! for, around the swap or inside it, are not.
 
 use base64::Engine as _;
-use dad_pool_types::hub::HubVenue;
-use dad_pool_types::{Closure, Venue as FrameVenue};
-use dad_signals::pubkeys::{PUMPSWAP, SYSTEM, TOKEN, WSOL_MINT};
-use dad_swapbuild::closure::{from_frame, PoolStatic};
-use dad_swapbuild::config::{config_accounts, MOONIT_CURVE_DISC};
-use dad_swapbuild::hub::HubSource;
-use dad_swapbuild::ix::tx::{
-    close_account_ix, r, system_transfer_ix, unsigned_v0_wire, unsigned_v1_wire, w, ws,
-    TransactionConfig,
+use dad_desktop_engine::book::{Account, Book, MarketHub, MarketPools};
+use dad_desktop_engine::build::{build, BuildAsk, Blockhash, Built};
+use dad_desktop_engine::dad_token::address::{
+    SYSTEM_PROGRAM as SYSTEM, TOKEN_PROGRAM as TOKEN, WRAPPED_SOL_MINT as WSOL_MINT,
 };
-use dad_swapbuild::native::{Built, ClosureSource, TxVersion};
-use dad_swapbuild::plan::from_quote;
-use dad_swapbuild::swap::{build, RouteHop, SwapDeploy, SwapRequest};
-use dad_vault::sign::{check, inspect, sign_swap, Version};
+use dad_desktop_engine::route::{route, Ask, Direction};
+use dad_desktop_engine::Address;
+use dad_tx::wire::{self, Version};
+use dad_vault::sign::{check, inspect, sign_swap, Version as SignedVersion};
 use dad_vault::{keys, Device, Kdf, Policy, Settings, VaultError};
+use dad_venue::{Account as ChainAccount, AccountMeta, Instruction};
 use ed25519_dalek::{Signature, SigningKey, Verifier};
-use solana_address::Address;
-use solana_hash::Hash;
-use solana_instruction::Instruction;
 
 const USDC: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const WSOL: &str = "So11111111111111111111111111111111111111112";
-const WHIRLPOOL: &str = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
+/// The coins of the recorded markets: on a Pump.fun curve, on a PumpSwap
+/// pool, and on a Raydium CPMM pool, each against SOL.
+const CURVE_COIN: &str = "GKFzT5N1qAB9kcueD1ggCzG7Jzr8DTAaf54J7JkBpump";
+const PUMPSWAP_COIN: &str = "3hWpZf2er2qr55qB26Jh5F3vGUn1H5ioXgPrtSRUpump";
+const CPMM_COIN: &str = "4G5YDqDvwgwSS3nLPDGDpGuetbG7rZYzNSBb1U4Tqbzi";
 const STRANGER: Address = Address::from_str_const("B63AfSbthvDfR62VQ2pFG8k12c2nN7zztLgWKrRyALeH");
+/// A Jito tip account: the app never tips, and the signer never signs one.
+const JITO_TIP: Address = Address::from_str_const("96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5");
+const PUMPSWAP: Address = Address::from_str_const("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Row {
-    venue: FrameVenue,
-    pool: String,
-    closure: Closure,
+fn w(k: &Address) -> AccountMeta {
+    AccountMeta::new(*k, false)
 }
 
-fn rows() -> Vec<Row> {
-    include_str!("fixtures/frame_closures.jsonl")
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
+fn r(k: &Address) -> AccountMeta {
+    AccountMeta::new_readonly(*k, false)
 }
 
-fn swap_config() -> Vec<u8> {
-    let v: serde_json::Value = serde_json::from_str(include_str!(
-        "fixtures/swap_config.json"
-    ))
-    .unwrap();
-    base64::engine::general_purpose::STANDARD
-        .decode(v["data"].as_str().unwrap())
-        .unwrap()
+fn ws(k: &Address) -> AccountMeta {
+    AccountMeta::new(*k, true)
 }
 
-fn hub_bytes() -> HashMap<String, Option<Vec<u8>>> {
-    let v: serde_json::Value = serde_json::from_str(include_str!(
-        "fixtures/hub_accounts.json"
-    ))
-    .unwrap();
-    v["accounts"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(k, a)| {
-            let bytes = a["data"]
-                .as_str()
-                .map(|d| base64::engine::general_purpose::STANDARD.decode(d).unwrap());
-            (k.clone(), bytes)
-        })
-        .collect()
+fn ata(owner: &Address, program: &Address, mint: &Address) -> Address {
+    dad_desktop_engine::dad_token::pda::ata(owner, program, mint).unwrap()
 }
 
-/// The venue configs a leg reads, synthetic as in swapbuild's own tests.
-const T22: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
-
-fn configs(stat: &PoolStatic, pool: &Address) -> Vec<(Address, Vec<u8>)> {
-    let mut out: Vec<(Address, Vec<u8>)> = config_accounts(stat, pool)
-        .into_iter()
-        .map(|k| {
-            let bytes = match stat {
-                PoolStatic::Moonit(_) => {
-                    let mut d = vec![0u8; 80];
-                    d[..8].copy_from_slice(&MOONIT_CURVE_DISC);
-                    d[16..24].copy_from_slice(&1_000_000u64.to_le_bytes());
-                    d
-                }
-                PoolStatic::PumpSwap(_) => {
-                    let mut d = vec![0u8; 899];
-                    d[57..89].copy_from_slice(&[41; 32]);
-                    d[385..417].copy_from_slice(&[42; 32]);
-                    d
-                }
-                _ => {
-                    let mut d = vec![0u8; 997];
-                    d[41..73].copy_from_slice(&[31; 32]);
-                    d[483..515].copy_from_slice(&[32; 32]);
-                    d
-                }
-            };
-            (k, bytes)
-        })
-        .collect();
-    out.push((SwapDeploy::DADMM.config, swap_config()));
-    out
-}
-
-/// A pool of `venue` with wSOL on one side, and the mint on the other.
-fn wsol_pair(venue: FrameVenue) -> (Row, Address) {
-    rows()
-        .into_iter()
-        .find_map(|r| {
-            if r.venue != venue {
-                return None;
-            }
-            let (a, b) = from_frame(r.venue, r.pool.parse().unwrap(), &r.closure)
-                .ok()?
-                .mints();
-            match (a.to_string() == WSOL, b.to_string() == WSOL) {
-                (false, true) => Some((r, a)),
-                (true, false) => Some((r, b)),
-                _ => None,
-            }
-        })
-        .unwrap_or_else(|| panic!("a {venue:?} pool with wSOL on one side"))
-}
-
-fn quote(steps: &[(&str, &str, &str, u64, u64)]) -> dad_swapbuild::plan::Plan {
-    let plan: Vec<_> = steps
-        .iter()
-        .map(|(pool, i, o, a, b)| {
-            serde_json::json!({"percent": 100, "swapInfo": {"ammKey": pool, "inputMint": i,
-                "outputMint": o, "inAmount": a.to_string(), "outAmount": b.to_string(),
-                "walkSteps": 2}})
-        })
-        .collect();
-    let first = steps[0];
-    let last = steps[steps.len() - 1];
-    from_quote(
-        &serde_json::from_value(serde_json::json!({
-            "inputMint": first.1, "outputMint": last.2,
-            "inAmount": first.3.to_string(), "outAmount": last.4.to_string(),
-            "swapMode": "ExactIn", "slippageBps": 1000, "routePlan": plan
-        }))
-        .unwrap(),
-    )
-    .unwrap()
-}
-
-/// `buildSwap`'s transaction of `steps` for `user`, the way the solana.dad server builds it.
-fn built(user: Address, frame: &Row, steps: &[(&str, &str, &str, u64, u64)]) -> Built {
-    built_as(user, frame, steps, None)
-}
-
-/// [`built`] in the wire version `version` asks for (`None`: v0 when it fits).
-fn built_as(
-    user: Address,
-    frame: &Row,
-    steps: &[(&str, &str, &str, u64, u64)],
-    version: Option<TxVersion>,
-) -> Built {
-    let pool: Address = frame.pool.parse().unwrap();
-    let stat = from_frame(frame.venue, pool, &frame.closure).unwrap();
-    let mut accounts = configs(&stat, &pool);
-    // The solana.dad server reads each Token-2022 mint of the route before building, and the
-    // library refuses a build without them (`mint_not_held`):
-    // a plain one here, no fee, no pause, no hook.
-    let (base, quote_mint) = stat.mints();
-    for m in [base, quote_mint] {
-        if stat.token_program(&m).map(|p| p.to_string()).as_deref() == Some(T22) {
-            let mut mint = vec![0u8; 166];
-            mint[165] = 1; // AccountType::Mint
-            accounts.push((m, mint));
-        }
+/// The book the recorded markets make: their snapshots, the hub window, the
+/// accounts the modules read, the deploy.
+fn book() -> Book {
+    let doc: serde_json::Value = serde_json::from_str(include_str!("fixtures/markets.json")).unwrap();
+    let mut book = Book::new();
+    for (m, pools) in doc["markets"].as_object().unwrap() {
+        let pools: MarketPools = serde_json::from_value(pools.clone()).unwrap();
+        book.apply_snapshot(&m.parse().unwrap(), &pools);
     }
-    let hub = hub_bytes();
-    let data = |k: &Address| -> Option<Vec<u8>> {
-        match hub.get(&k.to_string()) {
-            Some(Some(d)) => Some(d.clone()),
-            Some(None) => None,
-            None => Some(vec![0u8; 10_240]),
-        }
-    };
-    let known = |_: &Address| true;
-    let src = HubSource {
-        data: &data,
-        known: &known,
-    };
-    let plan = quote(steps);
-    let hops: Vec<RouteHop<'_>> = steps
-        .iter()
-        .map(|(p, ..)| {
-            if *p == WHIRLPOOL {
-                RouteHop::Hub {
-                    venue: HubVenue::OrcaWhirlpool,
-                }
-            } else {
-                RouteHop::Frame {
-                    venue: frame.venue,
-                    closure: &frame.closure,
-                    closure_source: ClosureSource::Ram,
-                    state: None,
-                }
+    let hub: MarketHub = serde_json::from_value(doc["hub"].clone()).unwrap();
+    book.hub_snapshot(&hub).unwrap();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let accounts = doc["accounts"].as_object().unwrap().iter().map(|(k, a)| {
+        let slot = a["slot"].as_u64().unwrap();
+        let held = if a["absent"].as_bool() == Some(true) {
+            Account::Absent { slot }
+        } else {
+            Account::Present {
+                slot,
+                account: ChainAccount {
+                    data: b64.decode(a["data"].as_str().unwrap()).unwrap().into(),
+                    owner: a["owner"].as_str().unwrap().parse().unwrap(),
+                    lamports: a["lamports"].as_u64().unwrap(),
+                },
             }
-        })
-        .collect();
-    build(&SwapRequest {
-        user,
-        plan: &plan,
-        hops: &hops,
-        hub: Some(&src),
-        deploy: SwapDeploy::DADMM,
-        accounts: &accounts,
-        user_accounts: &[],
-        priority: None,
-        tip: None,
-        tx_version: version,
-        blockhash: Hash::new_from_array([7; 32]),
-        last_valid_block_height: 1,
-        blockhash_slot: 1,
-        rent_lamports_per_byte: dad_swapbuild::tx::RENT_LAMPORTS_PER_BYTE,
-    })
-    .unwrap()
+        };
+        (k.parse().unwrap(), held)
+    });
+    let left = book.set_accounts(accounts.collect::<Vec<_>>());
+    assert!(left.wanted.is_empty(), "the fixture holds what the pools read: {:?}", left.wanted);
+    book.read_deploy(doc["programBytes"].as_u64().map(|n| n as u32));
+    assert!(book.deploy.is_some());
+    book
+}
+
+fn mint(s: &str) -> Address {
+    s.parse().unwrap()
+}
+
+/// The engine's transaction of `amount` of `input` into `output` for `user`.
+fn built_as(user: Address, input: &str, output: &str, amount: u64, version: Option<Version>) -> Built {
+    let book = book();
+    let ask = Ask {
+        input: mint(input),
+        output: mint(output),
+        amount,
+        mode: Direction::ExactIn,
+        slippage_bps: 1_000,
+        only_direct: false,
+    };
+    let found = route(&book, &ask).unwrap_or_else(|e| panic!("a route of {input} → {output}: {e:?}"));
+    build(
+        &book,
+        &found,
+        &BuildAsk {
+            user,
+            known: Vec::new(),
+            trader_accounts: Vec::new(),
+            priority_lamports: 0,
+            version,
+            blockhash: Blockhash { hash: [7; 32], last_valid_block_height: 1, slot: 1 },
+        },
+    )
+    .unwrap_or_else(|e| panic!("a build of {input} → {output}: {e}"))
+}
+
+/// What the CPMM sell gives, in atoms of the coin.
+const SELL: u64 = 5_000_000;
+
+fn built(user: Address, input: &str, output: &str, amount: u64) -> Built {
+    built_as(user, input, output, amount, None)
 }
 
 fn payer_of(key: &SigningKey) -> Address {
     Address::from(key.verifying_key().to_bytes())
 }
 
-/// A Pump.fun curve in SOL, bought with 0.08 SOL: v1, since it does not fit v0.
+/// The Pump.fun curve in SOL, bought with 0.08 SOL, as v1: these tests are
+/// about v1's signature at the tail.
 fn pump_buy(user: Address) -> (Built, Address) {
-    let (r, mint) = wsol_pair(FrameVenue::PumpFunBc);
-    // v1 asked for, as in wallets.zone's copy: at solana.dad b907d195 this
-    // buy fits a v0, and these tests are about v1's signature at the tail.
-    let b = built_as(
-        user,
-        &r,
-        &[(&r.pool, WSOL, &mint.to_string(), 80_000_000, 5_000_000_000)],
-        Some(TxVersion::V1),
-    );
-    (b, mint)
+    (built_as(user, WSOL, CURVE_COIN, 80_000_000, Some(Version::V1)), mint(CURVE_COIN))
 }
 
 /// The transaction's instructions, in order.
 fn instructions(b: &Built) -> Vec<Instruction> {
-    let mut ixs = b.compute_budget_instructions.clone();
-    ixs.extend(b.setup_instructions.iter().cloned());
-    ixs.push(b.swap_instruction.clone());
-    ixs.extend(b.cleanup_instruction.iter().cloned());
-    ixs.extend(b.other_instructions.iter().cloned());
-    ixs
+    b.instructions.clone()
+}
+
+fn swap_ix(b: &Built) -> Instruction {
+    b.instructions[b.swap_at].clone()
 }
 
 /// `ixs` in the same version as `b`, with `b`'s budget.
 fn rewire(user: &Address, b: &Built, ixs: &[Instruction], priority: u64) -> Vec<u8> {
-    let blockhash = Hash::new_from_array([7; 32]);
-    match b.tx_version {
-        TxVersion::V0 => unsigned_v0_wire(user, ixs, blockhash).unwrap(),
-        TxVersion::V1 => {
-            let mut cfg = TransactionConfig::empty()
-                .with_compute_unit_limit(b.compute_unit_limit)
-                .with_loaded_accounts_data_size_limit(b.loaded_accounts_data_size_limit);
-            if priority > 0 {
-                cfg = cfg.with_priority_fee(priority);
-            }
-            unsigned_v1_wire(user, ixs, blockhash, cfg).unwrap()
+    match b.version {
+        Version::V0 => wire::v0(user, ixs, &[7; 32]).unwrap().into_bytes(),
+        Version::V1 => {
+            let config = wire::Config::budget(b.compute_units, b.loaded_bytes, priority);
+            wire::v1(user, ixs, &[7; 32], &config).unwrap().into_bytes()
         }
     }
 }
 
 fn wire_of(b: &Built) -> Vec<u8> {
-    base64::engine::general_purpose::STANDARD
-        .decode(&b.transaction)
-        .unwrap()
+    b.wire.clone()
+}
+
+/// The base58 of the fixtures' blockhash.
+fn hash_text() -> String {
+    bs58::encode([7u8; 32]).into_string()
 }
 
 fn refused(result: Result<Vec<u8>, VaultError>) -> String {
@@ -292,7 +174,7 @@ fn a_v1_buy_through_the_program_is_signed_and_the_signature_verifies() {
     let key = keys::generate();
     let payer = payer_of(&key);
     let (b, mint) = pump_buy(payer);
-    assert_eq!(b.tx_version, TxVersion::V1);
+    assert_eq!(b.version, Version::V1);
     let unsigned = wire_of(&b);
     assert_eq!(unsigned[0], 0x81);
     let signed = sign_swap(&key, &unsigned, &Policy::default()).unwrap();
@@ -306,24 +188,40 @@ fn a_v1_buy_through_the_program_is_signed_and_the_signature_verifies() {
 
     // What it does to the wallet: the claims of the program.
     let s = inspect(&payer.to_bytes(), &unsigned, &Policy::default()).unwrap();
-    assert_eq!(s.version, Version::V1);
+    assert_eq!(s.version, SignedVersion::V1);
     assert_eq!(s.wallet, payer.to_string());
     assert_eq!(
         s.spend_mint, None,
         "a curve in SOL spends the wallet's lamports"
     );
     assert_eq!(s.spend_min, 80_000_000);
-    assert!(
-        s.spend_max > s.spend_min,
-        "and the rent the curve may charge"
+    // Nothing more: the recorded curve holds more than its account's rent
+    // and the SOL it owes, so the program tops nothing up, and the
+    // trader's volume account is created ahead of the swap, outside it.
+    let book = book();
+    let curve = dad_venue_pumpfun::program::bonding_curve(&mint).unwrap();
+    let Some(Account::Present { account: curve, .. }) = book.account(&curve) else {
+        panic!("the fixture holds the curve");
+    };
+    let per_byte = book
+        .account(&dad_token::address::RENT_SYSVAR)
+        .and_then(|a| dad_token::rent::lamports_per_byte(a.data()?))
+        .unwrap();
+    let real_sol = u64::from_le_bytes(curve.data[32..40].try_into().unwrap());
+    assert!(curve.lamports > dad_token::rent::exempt(curve.data.len(), per_byte) + real_sol);
+    let init = dad_venue_pumpfun::program::instruction::INIT_USER_VOLUME_ACCUMULATOR;
+    assert!(b.instructions[..b.swap_at].iter().any(|ix| ix.data == init));
+    assert_eq!(
+        s.spend_max, s.spend_min,
+        "the swap takes no rent from the wallet: {s:?}"
     );
     assert_eq!(s.receive_mint, Some(mint.to_string()));
-    assert_eq!(s.receive_at_least, b.other_amount_threshold);
+    assert_eq!(s.receive_at_least, b.min_return);
     assert_eq!(s.venues, vec!["PumpFunBc".to_string()]);
     assert_eq!(s.slippage_bps, 1000);
     // The blockhash it was built on, read out of v1's header: what the
     // extension asks the chain about before it signs a swap that waited.
-    assert_eq!(s.blockhash, Hash::new_from_array([7; 32]).to_string());
+    assert_eq!(s.blockhash, hash_text());
 }
 
 /// A CPMM sell into wSOL fits v0: signed in the v0 envelope, the signature
@@ -332,13 +230,9 @@ fn a_v1_buy_through_the_program_is_signed_and_the_signature_verifies() {
 fn a_v0_sell_through_the_program_is_signed() {
     let key = keys::generate();
     let payer = payer_of(&key);
-    let (r, mint) = wsol_pair(FrameVenue::RaydiumCpmm);
-    let b = built(
-        payer,
-        &r,
-        &[(&r.pool, &mint.to_string(), WSOL, 5_000_000_000, 80_000_000)],
-    );
-    assert_eq!(b.tx_version, TxVersion::V0);
+    let mint = mint(CPMM_COIN);
+    let b = built(payer, CPMM_COIN, WSOL, SELL);
+    assert_eq!(b.version, Version::V0);
     let unsigned = wire_of(&b);
     let signed = sign_swap(&key, &unsigned, &Policy::default()).unwrap();
     assert_eq!(unsigned[0], 1);
@@ -348,11 +242,12 @@ fn a_v0_sell_through_the_program_is_signed() {
         .verify(&signed[65..], &signature)
         .unwrap();
     let s = inspect(&payer.to_bytes(), &unsigned, &Policy::default()).unwrap();
-    assert_eq!(s.version, Version::V0);
+    assert_eq!(s.version, SignedVersion::V0);
     assert_eq!(s.spend_mint, Some(mint.to_string()));
-    assert_eq!((s.spend_min, s.spend_max), (5_000_000_000, 5_000_000_000));
+    assert_eq!((s.spend_min, s.spend_max), (SELL, SELL));
+    assert_eq!(s.venues, vec!["RaydiumCpmm".to_string()]);
     assert_eq!(s.receive_mint, Some(WSOL.to_string()));
-    assert_eq!(s.blockhash, Hash::new_from_array([7; 32]).to_string());
+    assert_eq!(s.blockhash, hash_text());
 }
 
 /// USDC > SOL on the Whirlpool hub > a PumpSwap token: two venues, one swap.
@@ -360,15 +255,8 @@ fn a_v0_sell_through_the_program_is_signed() {
 fn a_two_step_route_is_signed() {
     let key = keys::generate();
     let payer = payer_of(&key);
-    let (r, mint) = wsol_pair(FrameVenue::PumpSwap);
-    let b = built(
-        payer,
-        &r,
-        &[
-            (WHIRLPOOL, USDC, WSOL, 10_000_000, 80_000_000),
-            (&r.pool, WSOL, &mint.to_string(), 80_000_000, 5_000_000_000),
-        ],
-    );
+    let mint = mint(PUMPSWAP_COIN);
+    let b = built(payer, USDC, PUMPSWAP_COIN, 10_000_000);
     let unsigned = wire_of(&b);
     sign_swap(&key, &unsigned, &Policy::default()).unwrap();
     let s = inspect(&payer.to_bytes(), &unsigned, &Policy::default()).unwrap();
@@ -402,7 +290,7 @@ fn tokens_gathered_into_the_wallets_own_account_are_signed() {
         rewire(&payer, &b, &ixs, 0)
     };
     let sign = |wire: Vec<u8>| sign_swap(&key, &wire, &Policy::default());
-    let stray = dad_swapbuild::pda::ata(&STRANGER, &TOKEN, &mint);
+    let stray = ata(&STRANGER, &TOKEN, &mint);
     let transfer = |to: &Address| {
         let mut data = vec![12u8];
         data.extend_from_slice(&1_000u64.to_le_bytes());
@@ -414,7 +302,7 @@ fn tokens_gathered_into_the_wallets_own_account_are_signed() {
         }
     };
 
-    let own = dad_swapbuild::pda::ata(&payer, &TOKEN, &mint);
+    let own = ata(&payer, &TOKEN, &mint);
     sign(with(transfer(&own))).unwrap();
 
     let why = refused(sign(with(transfer(&STRANGER))));
@@ -437,25 +325,23 @@ fn what_a_drain_needs_around_the_swap_is_refused() {
     let sign = |wire: Vec<u8>| sign_swap(&key, &wire, &Policy::default());
 
     // SOL to someone else, a Jito tip included.
-    let why = refused(sign(with(system_transfer_ix(
+    let why = refused(sign(with(dad_tx::ix::transfer(
         &payer,
         &STRANGER,
         1_000_000_000,
     ))));
     assert!(why.contains(&STRANGER.to_string()), "{why}");
-    refused(sign(with(dad_swapbuild::tx::tip_ix(
-        &payer, &STRANGER, 10_000,
-    ))));
+    refused(sign(with(dad_tx::ix::transfer(&payer, &JITO_TIP, 10_000))));
 
     // A close into another wallet.
-    let wsol = dad_swapbuild::pda::ata(&payer, &TOKEN, &WSOL_MINT);
-    let why = refused(sign(with(close_account_ix(
+    let wsol = ata(&payer, &TOKEN, &WSOL_MINT);
+    let why = refused(sign(with(dad_tx::ix::close_account(
         &TOKEN, &wsol, &STRANGER, &payer,
     ))));
     assert!(why.contains("into another wallet"), "{why}");
 
     // Transfers and approvals of the wallet's tokens.
-    let source = dad_swapbuild::pda::ata(&payer, &TOKEN, &mint);
+    let source = ata(&payer, &TOKEN, &mint);
     for tag in [3u8, 4, 6, 12] {
         let mut data = vec![tag];
         data.extend_from_slice(&u64::MAX.to_le_bytes());
@@ -486,7 +372,7 @@ fn what_a_drain_needs_around_the_swap_is_refused() {
     assert!(why.contains("directly"), "{why}");
 
     // A second swap.
-    let why = refused(sign(with(b.swap_instruction.clone())));
+    let why = refused(sign(with(swap_ix(&b))));
     assert!(why.contains("second swap"), "{why}");
 
     // A second signer.
@@ -509,7 +395,7 @@ fn what_a_drain_needs_inside_the_swap_is_refused() {
         let ixs: Vec<Instruction> = instructions(&b)
             .into_iter()
             .map(|ix| {
-                if ix == b.swap_instruction {
+                if ix == swap_ix(&b) {
                     swap.clone()
                 } else {
                     ix
@@ -521,17 +407,17 @@ fn what_a_drain_needs_inside_the_swap_is_refused() {
     let sign = |wire: Vec<u8>| sign_swap(&key, &wire, &Policy::default());
 
     // A config that is not the deploy's.
-    let mut swap = b.swap_instruction.clone();
+    let mut swap = swap_ix(&b);
     swap.accounts[1].pubkey = STRANGER;
     let why = refused(sign(with_swap(swap)));
     assert!(why.contains("config that is not the deploy's"), "{why}");
 
     // A platform fee to someone: the flag, the 4-byte tail, the account.
-    let mut swap = b.swap_instruction.clone();
+    let mut swap = swap_ix(&b);
     swap.accounts
-        .push(solana_instruction::AccountMeta::new(STRANGER, false));
+        .push(AccountMeta::new(STRANGER, false));
     let fee_ix = (swap.accounts.len() - 1) as u8;
-    swap.data[5] |= swapwire::consts::F_FEE_PRESENT | swapwire::consts::F_FEE_ON_INPUT;
+    swap.data[5] |= dad_wire::consts::F_FEE_PRESENT | dad_wire::consts::F_FEE_ON_INPUT;
     let mut tail = 50u16.to_le_bytes().to_vec();
     tail.extend_from_slice(&[fee_ix, 0]);
     swap.data.splice(20..20, tail);
@@ -539,7 +425,7 @@ fn what_a_drain_needs_inside_the_swap_is_refused() {
     assert!(why.contains("platform fee"), "{why}");
 
     // More slippage than the signer allows, and exactly as much.
-    let mut swap = b.swap_instruction.clone();
+    let mut swap = swap_ix(&b);
     swap.data[6..8].copy_from_slice(&9_000u16.to_le_bytes());
     let why = refused(sign(with_swap(swap.clone())));
     assert!(why.contains("9000 bps"), "{why}");
@@ -549,7 +435,7 @@ fn what_a_drain_needs_inside_the_swap_is_refused() {
     // The route built for another wallet, handed to this one as payer: its
     // ends are the other wallet's token accounts.
     let (other, _) = pump_buy(STRANGER);
-    let mut swap = other.swap_instruction.clone();
+    let mut swap = swap_ix(&other);
     swap.accounts[0].pubkey = payer;
     let why = refused(sign(with_swap(swap)));
     assert!(why.contains("not this wallet's token account"), "{why}");
@@ -578,7 +464,7 @@ fn a_transaction_without_the_swap_program_is_refused() {
     let (b, _) = pump_buy(payer);
     let ixs: Vec<Instruction> = instructions(&b)
         .into_iter()
-        .filter(|ix| *ix != b.swap_instruction)
+        .filter(|ix| *ix != swap_ix(&b))
         .collect();
     let why = refused(sign_swap(
         &key,

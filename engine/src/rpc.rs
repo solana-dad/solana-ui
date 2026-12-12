@@ -14,7 +14,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use base64::Engine as _;
-use dad_swapbuild::{Address, Hash};
+use dad_venue::{Account as ChainAccount, Address};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -140,6 +140,8 @@ struct Slot {
 #[derive(Deserialize)]
 struct RawAccount {
     owner: Option<String>,
+    #[serde(default)]
+    lamports: u64,
     data: (String, String),
 }
 
@@ -148,12 +150,17 @@ fn decode_account(slot: u64, raw: Option<RawAccount>) -> Result<Account, &'stati
     if raw.data.1 != "base64" { return Err("expected base64 account data"); }
     let data = base64::engine::general_purpose::STANDARD.decode(raw.data.0)
         .map_err(|_| "invalid base64 account data")?;
-    Ok(Account::Present { slot, data: data.into() })
+    let owner = raw.owner.as_deref().and_then(|o| o.parse().ok()).ok_or("no owner")?;
+    Ok(Account::Present {
+        slot,
+        account: ChainAccount { data: data.into(), owner, lamports: raw.lamports },
+    })
 }
 
-pub(crate) fn account_notification(result: &str) -> Option<Account> {
-    let r: Ctx<Option<RawAccount>> = serde_json::from_str(result).ok()?;
-    decode_account(r.context.slot, r.value).ok()
+/// The length of an account's data, without its bytes.
+#[derive(Deserialize)]
+struct RawSpace {
+    space: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -450,11 +457,27 @@ impl Http {
         Ok(out)
     }
 
+    /// The length of `key`'s data (`space`), without reading its bytes;
+    /// `None` where it is not on chain.
+    pub async fn account_len(&self, key: &Address) -> Result<Option<u64>, String> {
+        let r: Ctx<Option<RawSpace>> = self
+            .call(
+                "getAccountInfo",
+                json!([key.to_string(), {"encoding": "base64", "dataSlice": {"offset": 0, "length": 0}}]),
+            )
+            .await?;
+        match r.value {
+            None => Ok(None),
+            Some(RawSpace { space: Some(n) }) => Ok(Some(n)),
+            Some(RawSpace { space: None }) => Err("getAccountInfo: no space".into()),
+        }
+    }
+
     /// Batch every mint with its Metaplex PDA. Never follow metadata URLs.
     pub(crate) async fn mint_facts(&self, mints: &[Address]) -> std::collections::HashMap<Address, crate::meta::MintFacts> {
         let mut out = std::collections::HashMap::new();
         for chunk in mints.chunks(ACCOUNTS_PER_CALL / 2) {
-            let keys: Vec<String> = chunk.iter().flat_map(|m| [m.to_string(), dad_swapbuild::ix::launchpad::metadata_address(m).to_string()]).collect();
+            let keys: Vec<String> = chunk.iter().flat_map(|m| [m.to_string(), crate::meta::metadata_address(m).to_string()]).collect();
             let r: Result<Ctx<Vec<Option<RawAccount>>>, _> = self.call(
                 "getMultipleAccounts", json!([keys, {"encoding": "base64", "commitment": "confirmed"}]),
             ).await;
@@ -486,7 +509,7 @@ impl Http {
             .and_then(|b| b.try_into().ok())
             .ok_or("getLatestBlockhash: the hash does not decode")?;
         Ok(Blockhash {
-            hash: Hash::new_from_array(bytes),
+            hash: bytes,
             last_valid_block_height: r.value.last_valid_block_height,
             slot: r.context.slot,
         })
@@ -562,14 +585,6 @@ mod tests {
         for m in ["getMarket", "getMarkets", "getBoard", "getTrades", "getWallet", "getCandles", "buildSwap", "getQuote"] {
             assert!(!standard(m), "{m}");
         }
-    }
-
-    #[test]
-    fn account_stream_values_decode_without_a_fetch() {
-        let r = r#"{"context":{"slot":42},"value":{"data":["AQID","base64"]}}"#;
-        assert!(matches!(account_notification(r), Some(Account::Present { slot: 42, data }) if data.as_ref() == [1, 2, 3]));
-        assert!(matches!(account_notification(r#"{"context":{"slot":43},"value":null}"#), Some(Account::Absent { slot: 43 })));
-        assert!(account_notification(&r.replace("base64", "base58")).is_none());
     }
 
     #[test]

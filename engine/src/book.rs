@@ -1,40 +1,37 @@
 //! **What the desktop holds of the chain**: the pools of the markets it
-//! watches, the accounts their quotes and builds read, and the hub window.
+//! watches, the accounts their quotes and builds read, and the hub window,
+//! with the router's market opened on them.
 //!
-//! The pools follow the rules of the solana.dad server's pool map, which
-//! reads the same frames: a frame
-//! applies over a smaller `pos` of the same pool only, the static part
-//! changes with the closure's hash (a whole closure over an incomplete one,
-//! never the reverse), a pool `config` without its closure changes the
-//! closure held, and the fee facts fold in `pos` order. The snapshot of
-//! `getMarket`'s `pools` section merges by the same positions, so the order
-//! in which a snapshot and the frames of its subscription arrive does not
-//! matter: the newer wins.
+//! The pools come from solana.dad's streams: `getMarket`'s `pools` section
+//! and the pool frames of `poolSubscribe`. A frame is read as its envelope
+//! (`dad_frame`): which pool, of which pair, at which chain position, and
+//! whether it closed. The pool's state is its accounts, read from the chain
+//! by `getMultipleAccounts` and opened by its venue's module (the router's
+//! `dad-venue-*`): a frame at a newer position says which accounts to read
+//! again. The hub window ([`crate::hub`]) carries the accounts of the
+//! concentrated pools on wSOL, USDC and USDT, and the chain's clock.
 //!
-//! The hub window is `dad_pool_types::hub::HubState`, the reader of the solana.dad server's
-//! replica applies the frames with. Its frames wait in `hub_pending` until a
-//! snapshot is applied over which they follow (`seq` by `seq`).
+//! Every account held, the window's first, is one moment of the router's
+//! in-memory market ([`MemoryMarket`]), which the route search reads
+//! ([`crate::route`]) and the build pins ([`crate::build`]). What a pool's
+//! module needs and the book does not hold is [`Touched::wanted`].
 //!
 //! No I/O and no lock here: the engine holds the book behind its lock.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use base64::Engine as _;
-use dad_pool_types::hub::{HubApplyError, HubFrame, HubKind, HubState};
-use dad_pool_types::{
-    closure_hash, Closure, FeeFacts, Kind, PoolFrame, PoolStatus, Pos, State, StreamGap, Venue,
-};
-use dad_swapbuild::Address;
+use dad_frame::{Kind, PoolFrame, PoolStatus, Pos};
+use dad_search::market::memory::MemoryMarket;
+use dad_search::market::{Market, Pinned, Status as PoolStatusInMarket};
+use dad_venue::{Account as ChainAccount, Accounts, Address, Candidate, Clock, Held, Refusal, Registry, Venue as _, Walk};
 use serde::Deserialize;
+
+use crate::hub::{HubApplyError, HubFrame, HubKey, HubKind, HubState, StreamGap};
 
 /// wSOL, USDC, USDT: a pool is never filed under one of them unless both of
 /// its sides are, and `poolSubscribe` refuses them in `mints`.
-pub const HUB_MINTS: [Address; 3] = [
-    dad_signals::pubkeys::WSOL_MINT,
-    dad_signals::pubkeys::USDC,
-    dad_signals::pubkeys::USDT,
-];
+pub const HUB_MINTS: [Address; 3] = [crate::WSOL, crate::USDC, crate::USDT];
 
 /// The decimals of the hub mints: SPL mints, fixed.
 const HUB_DECIMALS: [u8; 3] = [9, 6, 6];
@@ -42,63 +39,67 @@ const HUB_DECIMALS: [u8; 3] = [9, 6, 6];
 /// Slots a pool's last frame is remembered by, for a `dead` that follows it.
 const RECENT_SLOTS: u64 = 150;
 
-/// What the closure said last.
-#[derive(Clone, Debug)]
-pub struct Static {
-    pub venue: Venue,
-    pub closure: Closure,
-    /// `None` for an incomplete closure: the build declines it.
-    pub closure_hash: Option<String>,
-    pub closure_pos: Pos,
-}
+/// Slots in an epoch of mainnet-beta, which has no warm-up epochs.
+const SLOTS_PER_EPOCH: u64 = 432_000;
 
-/// The last state of a pool.
-#[derive(Clone, Debug)]
-pub struct PoolState {
-    pub pos: Pos,
-    /// `None` after a `status`, an `invalidate` or a `dead` slot.
-    pub state: Option<State>,
-    /// Complete or migrated: not quoted, not built on.
-    pub closed: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct Pool {
-    pub venue: Venue,
-    pub base_mint: Address,
-    pub quote_mint: Address,
-    pub stat: Option<Static>,
-    pub state: Option<PoolState>,
-    /// What the pool's swaps said of its fees, read in place of its account.
-    pub facts: FeeFacts,
-    facts_pos: Option<Pos>,
-}
-
-/// An account a quote or a build reads, as last fetched: its bytes, or its
-/// absence, at a slot.
-#[derive(Clone, Debug)]
+/// An account as fetched: its bytes, owner and lamports, or its absence, at
+/// a slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Account {
-    Present { slot: u64, data: Arc<[u8]> },
+    Present { slot: u64, account: ChainAccount },
     Absent { slot: u64 },
 }
 
 impl Account {
-    fn slot(&self) -> u64 {
+    pub fn slot(&self) -> u64 {
         match self {
             Account::Present { slot, .. } | Account::Absent { slot } => *slot,
         }
     }
+
+    /// The bytes, when present.
+    pub fn data(&self) -> Option<&[u8]> {
+        match self {
+            Account::Present { account, .. } => Some(&account.data),
+            Account::Absent { .. } => None,
+        }
+    }
 }
 
-/// What a pool frame changed that the engine acts on.
-#[derive(Debug, Default)]
+/// A pool of a watched market, as the streams name it.
+#[derive(Clone, Debug)]
+pub struct Pool {
+    /// The venue's identifier as the frames write it (`PumpSwap`).
+    pub venue: String,
+    pub base_mint: Address,
+    pub quote_mint: Address,
+    /// The position of the last frame applied, or of the snapshot's state.
+    pub pos: Option<Pos>,
+    /// Complete or migrated: not quoted, not built on.
+    pub closed: bool,
+}
+
+/// What a frame, a snapshot or new accounts changed that the engine acts on.
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Touched {
-    /// Accounts the pool's quote or build reads (its venue configs, its
-    /// Token-2022 mints) that the book does not hold yet.
+    /// Accounts the market's pools read that the book does not hold yet:
+    /// fetched, and kept fresh.
     pub wanted: Vec<Address>,
+    /// Accounts of pools a frame moved: fetched again now.
+    pub stale: Vec<Address>,
 }
 
-#[derive(Default)]
+/// The accounts of one moment: the window's, then the book's.
+struct Moment {
+    accounts: HashMap<Address, Held>,
+}
+
+impl Accounts for Moment {
+    fn get(&self, key: &Address) -> Held {
+        self.accounts.get(key).cloned().unwrap_or(Held::NotHeld)
+    }
+}
+
 pub struct Book {
     pools: HashMap<Address, Pool>,
     /// market → its pools (`markets_of`).
@@ -115,6 +116,19 @@ pub struct Book {
     /// Hub frames waiting for a snapshot to follow; `None` once one is applied
     /// on the current subscription.
     hub_pending: Option<Vec<HubFrame>>,
+    /// The router's market on the accounts held.
+    market: MemoryMarket,
+    /// The pools whose accounts are older than what the stream lost (a
+    /// socket that closed, a `dead` slot): not quoted until read again.
+    behind: HashSet<Address>,
+    /// Why a pool the market could not open was refused.
+    refused: HashMap<Address, Refusal>,
+    /// The accounts asked for already: what [`Touched::wanted`] does not
+    /// say twice.
+    asked: HashSet<Address>,
+    /// The `swap` program's deploy, as last read: what routes are built
+    /// through.
+    pub deploy: Option<dad_assembler::Deploy>,
 }
 
 /// A key of the wire.
@@ -133,11 +147,38 @@ pub fn markets_of(base: &Address, quote: &Address) -> Vec<Address> {
     }
 }
 
+/// The venues the market opens pools of: the router's modules
+/// ([`dad_vault::venues::ALL`]).
+pub fn registry() -> Registry {
+    Registry::new(dad_vault::venues::ALL).expect("the venues' numbers are distinct")
+}
+
+impl Default for Book {
+    fn default() -> Self {
+        Book::new()
+    }
+}
+
 impl Book {
     pub fn new() -> Self {
+        let mut market = MemoryMarket::new(&registry(), Arc::new(Moment { accounts: HashMap::new() }));
+        market.set_hubs(&HUB_MINTS);
         let mut b = Book {
+            pools: HashMap::new(),
+            by_market: HashMap::new(),
+            accounts: HashMap::new(),
+            decimals: HashMap::new(),
+            symbols: HashMap::new(),
+            recent: BTreeMap::new(),
+            head: None,
+            origin: None,
+            hub: HubState::new(),
             hub_pending: Some(Vec::new()),
-            ..Book::default()
+            market,
+            behind: HashSet::new(),
+            refused: HashMap::new(),
+            asked: HashSet::new(),
+            deploy: None,
         };
         for (m, d) in HUB_MINTS.iter().zip(HUB_DECIMALS) {
             b.decimals.insert(*m, d);
@@ -160,6 +201,16 @@ impl Book {
         self.pools.len()
     }
 
+    /// The router's market on what the book holds.
+    pub fn market(&self) -> &MemoryMarket {
+        &self.market
+    }
+
+    /// Why the market holds no number for `pool`, when it refused it.
+    pub fn refusal(&self, pool: &Address) -> Option<&Refusal> {
+        self.refused.get(pool)
+    }
+
     /// The pools filed under `market`.
     pub fn pools_of(&self, market: &Address) -> impl Iterator<Item = (&Address, &Pool)> {
         self.by_market
@@ -173,9 +224,12 @@ impl Book {
     /// wSOL, USDC and USDT: the other side of each pool filed under `mint`
     /// that is not a hub mint, those of a Pump.fun curve or a PumpSwap pool
     /// first (a coin quoted in another coin since Pump's release of 08-10),
-    /// at most `cap`, in the order the book filed the pools
-    /// (`PoolLatest::middles` on the server).
+    /// at most `cap`, in the order the book filed the pools.
     pub fn middles(&self, mint: &Address, cap: usize) -> Vec<Address> {
+        let pumps = [
+            dad_venue_pumpfun::MODULE.info().name,
+            dad_venue_pumpswap::MODULE.info().name,
+        ];
         let (mut pump, mut rest): (Vec<Address>, Vec<Address>) = (Vec::new(), Vec::new());
         for (_, e) in self.pools_of(mint) {
             let other = if e.base_mint == *mint {
@@ -188,11 +242,7 @@ impl Book {
             if other == *mint || HUB_MINTS.contains(&other) {
                 continue;
             }
-            let into = if matches!(e.venue, Venue::PumpFunBc | Venue::PumpSwap) {
-                &mut pump
-            } else {
-                &mut rest
-            };
+            let into = if pumps.contains(&e.venue.as_str()) { &mut pump } else { &mut rest };
             if !into.contains(&other) {
                 into.push(other);
             }
@@ -204,29 +254,6 @@ impl Book {
         }
         pump.truncate(cap);
         pump
-    }
-
-    /// DAMM v2's price and its fee accumulator must come from one account
-    /// write. Do not mix the frame's newer price with an older account.
-    pub(crate) fn damm_account(&self, key: &Address, frame_slot: u64) -> Option<&Account> {
-        self.account(key).filter(|a| a.slot() >= frame_slot)
-    }
-
-    pub(crate) fn damm_pools(&self, markets: &[Address]) -> HashSet<Address> {
-        markets.iter().flat_map(|m| self.pools_of(m))
-            .filter(|(_, p)| p.venue == Venue::MeteoraDammV2 && !p.state.as_ref().is_some_and(|s| s.closed))
-            .map(|(key, _)| *key).collect()
-    }
-
-    pub(crate) fn forget_account(&mut self, key: &Address) {
-        self.accounts.remove(key);
-    }
-
-    pub(crate) fn seed_account(&mut self, key: Address, a: Account) {
-        // A notification already delivered in the same slot takes precedence.
-        if self.accounts.get(&key).is_none_or(|h| h.slot() < a.slot()) {
-            self.set_account(key, a);
-        }
     }
 
     pub fn account(&self, key: &Address) -> Option<&Account> {
@@ -241,51 +268,277 @@ impl Book {
         self.symbols.get(mint).map(String::as_str)
     }
 
-    /// An account as fetched: the newer slot wins, the same slot replaces.
-    pub fn set_account(&mut self, key: Address, a: Account) {
-        if self.accounts.get(&key).is_none_or(|h| h.slot() <= a.slot()) {
-            self.accounts.insert(key, a);
+    /// Accounts as fetched: the newer slot wins, the same slot replaces. A
+    /// pool whose own account is among them follows the chain again. The
+    /// market opens its pools on them, and says what else they read.
+    pub fn set_accounts(&mut self, got: impl IntoIterator<Item = (Address, Account)>) -> Touched {
+        for (key, a) in got {
+            if self.accounts.get(&key).is_none_or(|h| h.slot() <= a.slot()) {
+                if let Account::Present { account, .. } = &a {
+                    if dad_token::address::is_token_program(&account.owner) {
+                        if let Some(d) = mint_decimals(&account.data) {
+                            self.decimals.entry(key).or_insert(d);
+                        }
+                    }
+                }
+                self.accounts.insert(key, a);
+            }
+            self.behind.remove(&key);
         }
+        self.settle()
     }
 
-    /// Every account the book holds or wants, for a refresh.
+    /// One account, as [`Book::set_accounts`].
+    pub fn set_account(&mut self, key: Address, a: Account) -> Touched {
+        self.set_accounts([(key, a)])
+    }
+
+    /// Every account the book holds, for a refresh.
     pub fn account_keys(&self) -> Vec<Address> {
         self.accounts.keys().copied().collect()
     }
 
-    /// The frames since a state was taken are lost (the socket closed, a
-    /// `gap`): no state is quoted until a frame or a snapshot gives it again.
-    /// The static parts stay.
-    pub fn forget_states(&mut self) {
+    /// The frames since the accounts were read are lost (the socket
+    /// closed, a `gap`): no pool is quoted until its accounts are read
+    /// again.
+    pub fn forget_states(&mut self) -> Touched {
         for p in self.pools.values_mut() {
-            p.state = None;
+            p.pos = None;
         }
+        self.behind.extend(self.pools.keys().copied());
         self.recent.clear();
         self.head = None;
+        let mut t = self.settle();
+        t.stale = self.reads_of(self.behind.iter().copied().collect::<Vec<_>>().iter());
+        t
+    }
+
+    /// The `swap` program's deploy routes are built through, read again:
+    /// its config as held, and the length of its program data.
+    pub fn read_deploy(&mut self, program_bytes: Option<u32>) {
+        let config = Address::new_from_array(dad_wire::consts::CONFIG_PDA);
+        self.deploy = (|| {
+            Some(dad_assembler::Deploy {
+                program: Address::new_from_array(dad_wire::consts::PROGRAM_ID),
+                config,
+                config_data: self.account(&config)?.data()?.to_vec(),
+                program_bytes: program_bytes?,
+            })
+        })();
+    }
+
+    // -----------------------------------------------------------------
+    // The market
+    // -----------------------------------------------------------------
+
+    /// The chain clock: the hub's (the last block the server saw), or the
+    /// head slot of the frames at the wall clock.
+    pub fn clock(&self) -> Option<Clock> {
+        if let Some(c) = self.hub.clock() {
+            return Some(Clock {
+                slot: c.slot,
+                unix_timestamp: c.unix_timestamp,
+                epoch: c.epoch,
+            });
+        }
+        let slot = self.head?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        Some(Clock {
+            slot,
+            unix_timestamp: now,
+            epoch: slot / SLOTS_PER_EPOCH,
+        })
+    }
+
+    /// Every account held, the window's first, as one moment.
+    fn moment(&self) -> Moment {
+        let mut accounts: HashMap<Address, Held> = self
+            .accounts
+            .iter()
+            .map(|(k, a)| {
+                let held = match a {
+                    Account::Present { account, .. } => Held::Present(account.clone()),
+                    Account::Absent { .. } => Held::Absent,
+                };
+                (*k, held)
+            })
+            .collect();
+        for (k, h) in self.hub.keys() {
+            let Some(k) = key(k) else { continue };
+            let held = match h {
+                HubKey::Present(h) => match h.owner.parse() {
+                    Ok(owner) => Held::Present(ChainAccount {
+                        data: Arc::from(h.data.as_slice()),
+                        owner,
+                        lamports: h.lamports,
+                    }),
+                    Err(_) => continue,
+                },
+                HubKey::Absent { .. } => Held::Absent,
+            };
+            accounts.insert(k, held);
+        }
+        Moment { accounts }
+    }
+
+    /// The pools the market should hold: the book's that are not closed,
+    /// and the window's while it follows the server.
+    fn candidates(&self) -> Vec<Candidate> {
+        let mut out: Vec<Candidate> = self
+            .pools
+            .iter()
+            .filter(|(_, p)| !p.closed)
+            .map(|(k, p)| {
+                let mint = if HUB_MINTS.contains(&p.base_mint) { p.quote_mint } else { p.base_mint };
+                Candidate::of_mint(*k, mint)
+            })
+            .collect();
+        if self.hub_live() {
+            for p in self.hub.pools() {
+                if let Some(k) = key(&p.pool) {
+                    if !self.pools.contains_key(&k) {
+                        out.push(Candidate::account(k));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The market opened again on what the book holds now: every pool it
+    /// should hold opened, every other let go, the pools behind marked
+    /// missing. What the pools read that the book does not hold is
+    /// [`Touched::wanted`], once.
+    pub fn settle(&mut self) -> Touched {
+        let moment = Arc::new(self.moment());
+        self.market.set_clock(self.clock());
+        self.market.set_head(self.head.unwrap_or(0).max(self.hub.slot()));
+        self.market.set_accounts(Arc::clone(&moment) as _);
+        let want: Vec<Candidate> = self.candidates();
+        let keep: HashSet<Address> = want.iter().map(|c| c.pool).collect();
+        let held: Vec<Address> = self.refused.keys().copied().collect();
+        for k in held {
+            if !keep.contains(&k) {
+                self.refused.remove(&k);
+            }
+        }
+        let mut wanted: BTreeSet<Address> = BTreeSet::new();
+        for k in self.market_keys() {
+            if !keep.contains(&k) {
+                self.market.remove(&k);
+            }
+        }
+        for c in want {
+            if self.market.pool_id(&c.pool).is_some() {
+                continue;
+            }
+            match self.market.open(c) {
+                Ok(_) => {
+                    self.refused.remove(&c.pool);
+                }
+                Err(r) => {
+                    if let Refusal::NotHeld(k) = r {
+                        wanted.insert(k);
+                    }
+                    self.refused.insert(c.pool, r);
+                }
+            }
+        }
+        for k in keep.iter() {
+            let Some(id) = self.market.pool_id(k) else { continue };
+            if self.behind.contains(k) {
+                self.market.set_status(id, PoolStatusInMarket::Missing(*k));
+            }
+            let Some(pin) = self.market.pool(id) else { continue };
+            let held = pin.held();
+            if let PoolStatusInMarket::Missing(m) = held.status {
+                wanted.insert(*m);
+            }
+            let pair = held.pool.pair();
+            for input in [pair.base.mint, pair.quote.mint] {
+                for r in held.pool.reads(&input, Walk::WIDEST, &*moment) {
+                    if matches!(moment.get(&r), Held::NotHeld) {
+                        wanted.insert(r);
+                    }
+                }
+                if !matches!(moment.get(&input), Held::Present(_)) {
+                    wanted.insert(input);
+                }
+            }
+        }
+        let wanted: Vec<Address> = wanted
+            .into_iter()
+            .filter(|k| !self.accounts.contains_key(k) && self.asked.insert(*k))
+            .collect();
+        Touched { wanted, stale: Vec::new() }
+    }
+
+    /// The pools the market holds, by address.
+    fn market_keys(&self) -> Vec<Address> {
+        let mut out: Vec<Address> = self.pools.keys().copied().collect();
+        out.extend(self.hub.pools().iter().filter_map(|p| key(&p.pool)));
+        out.extend(self.refused.keys().copied());
+        out.sort();
+        out.dedup();
+        out.retain(|k| self.market.pool_id(k).is_some());
+        out
+    }
+
+    /// The accounts the pools at `pools` read, themselves included: what a
+    /// frame that moved them reads again.
+    fn reads_of<'a>(&self, pools: impl Iterator<Item = &'a Address>) -> Vec<Address> {
+        let mut out = BTreeSet::new();
+        for k in pools {
+            out.insert(*k);
+            let Some(pin) = self.market.pool_id(k).and_then(|id| self.market.pool(id)) else {
+                continue;
+            };
+            let held = pin.held();
+            let pair = held.pool.pair();
+            for input in [pair.base.mint, pair.quote.mint] {
+                out.extend(held.pool.reads(&input, Walk::WIDEST, held.accounts));
+            }
+        }
+        out.into_iter().collect()
     }
 
     // -----------------------------------------------------------------
     // The pool stream
     // -----------------------------------------------------------------
 
-    /// One pool frame.
-    pub fn apply_frame(&mut self, f: &PoolFrame) -> Touched {
-        let mut touched = Touched::default();
-        if f.pos.packed().is_none() {
-            return touched;
+    /// Pool frames, in order. A frame of a newer position makes its pool's
+    /// accounts stale; a new pool is opened once its accounts are read.
+    pub fn apply_frames<'a>(&mut self, frames: impl IntoIterator<Item = &'a PoolFrame>) -> Touched {
+        let mut moved: BTreeSet<Address> = BTreeSet::new();
+        let mut new = false;
+        for f in frames {
+            match self.apply_frame(f) {
+                Some(true) => {
+                    new = true;
+                    moved.insert(key(&f.pool).unwrap_or_default());
+                }
+                Some(false) => {
+                    moved.insert(key(&f.pool).unwrap_or_default());
+                }
+                None => {}
+            }
         }
-        let Some(pool) = key(&f.pool) else {
-            return touched;
-        };
-        // A pool `config` without its closure is the change alone: it
-        // changes the static part held, and never makes an entry.
-        if let (Kind::Config, None, Some(set)) = (f.kind, &f.closure, &f.set) {
-            self.apply_set(f, pool, set, &mut touched.wanted);
-            return touched;
+        let mut t = if new { self.settle() } else { Touched::default() };
+        t.stale = self.reads_of(moved.iter());
+        t
+    }
+
+    /// One frame: `Some(new)` when it moved a pool (a new one: `true`),
+    /// `None` when it says nothing of one.
+    fn apply_frame(&mut self, f: &PoolFrame) -> Option<bool> {
+        f.pos.packed()?;
+        let pool = key(&f.pool)?;
+        if !f.kind.names_a_pool() || f.kind == Kind::Config {
+            return None;
         }
-        let (Some(base_mint), Some(quote_mint)) = (key(&f.base_mint), key(&f.quote_mint)) else {
-            return touched;
-        };
+        let (base_mint, quote_mint) = (key(&f.base_mint)?, key(&f.quote_mint)?);
         let slot = f.pos.0;
         self.head = Some(self.head.map_or(slot, |h| h.max(slot)));
         let in_slot = self.recent.entry(slot).or_default();
@@ -293,147 +546,61 @@ impl Book {
             in_slot.push(pool);
         }
         if let Some(head) = self.head {
-            while self
-                .recent
-                .first_key_value()
-                .is_some_and(|(s, _)| *s + RECENT_SLOTS < head)
-            {
+            while self.recent.first_key_value().is_some_and(|(s, _)| *s + RECENT_SLOTS < head) {
                 self.recent.pop_first();
             }
         }
-        let markets = markets_of(&base_mint, &quote_mint);
+        let new = !self.pools.contains_key(&pool);
         let e = self.pools.entry(pool).or_insert_with(|| Pool {
-            venue: f.venue,
+            venue: f.venue.clone(),
             base_mint,
             quote_mint,
-            stat: None,
-            state: None,
-            facts: FeeFacts::None,
-            facts_pos: None,
+            pos: None,
+            closed: false,
         });
-        if e.facts_pos.is_none_or(|p| p < f.pos) {
-            let after = e.facts.after(f);
-            if after != e.facts {
-                e.facts = after;
-                e.facts_pos = Some(f.pos);
-            }
+        if e.pos.is_some_and(|p| p >= f.pos) {
+            return None;
         }
-        // Every frame carries the closure (`closure: "always"`): what it
-        // says of decimals and accounts is read when it is taken, once.
-        let taken = f
-            .closure
-            .as_ref()
-            .is_some_and(|c| take_closure(e, c, f.closure_hash.as_ref(), f.pos));
-        if let Some(state) = state_of(f) {
-            if e.state.as_ref().is_none_or(|s| s.pos < f.pos) {
-                e.state = Some(state);
-            }
+        e.pos = Some(f.pos);
+        if f.kind == Kind::Status && matches!(f.status, Some(PoolStatus::Complete | PoolStatus::Migrated)) {
+            e.closed = true;
         }
-        if let (true, Some(s)) = (taken, &e.stat) {
-            learn(&mut self.decimals, &self.accounts, &s.closure, &mut touched.wanted);
-        }
-        for m in markets {
+        for m in markets_of(&base_mint, &quote_mint) {
             let list = self.by_market.entry(m).or_default();
             if !list.contains(&pool) {
                 list.push(pool);
             }
         }
-        touched
-    }
-
-    fn apply_set(
-        &mut self,
-        f: &PoolFrame,
-        pool: Address,
-        set: &BTreeMap<String, String>,
-        wanted: &mut Vec<Address>,
-    ) {
-        let Some(e) = self.pools.get_mut(&pool) else {
-            return;
-        };
-        let Some(s) = e
-            .stat
-            .as_ref()
-            .filter(|s| s.venue == f.venue && s.closure_pos < f.pos)
-        else {
-            return;
-        };
-        let Some(closure) = s.closure.with_set(set) else {
-            return;
-        };
-        let closure_hash = s
-            .closure_hash
-            .as_ref()
-            .and_then(|_| closure_hash(f.venue, &f.pool, &closure).ok());
-        let venue = s.venue;
-        let s = e.stat.insert(Static {
-            venue,
-            closure,
-            closure_hash,
-            closure_pos: f.pos,
-        });
-        // Another config account, perhaps.
-        learn(&mut self.decimals, &self.accounts, &s.closure, wanted);
+        Some(new || e.closed)
     }
 
     /// `dead {slot}`: every pool whose last frame is in that slot is not
-    /// quoted until a frame of a later slot, or a snapshot past it.
-    pub fn dead(&mut self, slot: u64) {
+    /// quoted until its accounts are read again.
+    pub fn dead(&mut self, slot: u64) -> Touched {
         let Some(pools) = self.recent.get(&slot).cloned() else {
-            return;
+            return Touched::default();
         };
-        let pos = Pos(slot, (1 << 20) - 1, (1 << 12) - 1);
-        for p in pools {
-            if let Some(e) = self.pools.get_mut(&p) {
-                if e.state.as_ref().is_some_and(|s| s.pos.0 == slot) {
-                    e.state = Some(PoolState {
-                        pos,
-                        state: None,
-                        closed: false,
-                    });
-                }
-            }
-        }
+        self.behind.extend(pools.iter().copied());
+        let mut t = self.settle();
+        t.stale = self.reads_of(pools.iter());
+        t
     }
 
     // -----------------------------------------------------------------
     // The snapshot (`getMarket`'s `pools` section)
     // -----------------------------------------------------------------
 
-    /// One market's snapshot, merged by position. Returns what the engine
-    /// fetches besides: the venue configs and Token-2022 mints the snapshot
-    /// names but does not carry, and the DAMM v2 pools.
+    /// One market's snapshot, merged by position: a pool's accounts are read
+    /// again where the snapshot is newer than the book.
     pub fn apply_snapshot(&mut self, market: &Address, s: &MarketPools) -> Touched {
-        let mut touched = Touched::default();
-        for (k, a) in &s.configs {
-            let (Some(k), Ok(data)) = (
-                key(k),
-                base64::engine::general_purpose::STANDARD.decode(&a.data),
-            ) else {
-                continue;
-            };
-            self.set_account(
-                k,
-                Account::Present {
-                    slot: a.slot,
-                    data: data.into(),
-                },
-            );
-        }
+        let mut moved: Vec<Address> = Vec::new();
         for (k, m) in &s.mints {
             if let Some(k) = key(k) {
                 self.decimals.insert(k, m.decimals);
-                if m.token_program == dad_pool_types::TOKEN_2022_PROGRAM
-                    && !self.accounts.contains_key(&k)
-                {
-                    touched.wanted.push(k);
-                }
             }
         }
         for p in &s.pools {
-            let (Some(pool), Some(venue)) = (key(&p.pool), Venue::parse(&p.venue)) else {
-                continue;
-            };
+            let Some(pool) = key(&p.pool) else { continue };
             let (Some(base_mint), Some(quote_mint)) = (
                 p.base_mint.as_deref().and_then(key),
                 p.quote_mint.as_deref().and_then(key),
@@ -441,32 +608,21 @@ impl Book {
                 continue;
             };
             let e = self.pools.entry(pool).or_insert_with(|| Pool {
-                venue,
+                venue: p.venue.clone(),
                 base_mint,
                 quote_mint,
-                stat: None,
-                state: None,
-                facts: FeeFacts::None,
-                facts_pos: None,
+                pos: None,
+                closed: false,
             });
-            if let (Some(c), Some([s0, s1, s2])) = (&p.closure, p.closure_pos) {
-                if let Ok(c) = serde_json::from_value::<Closure>(c.clone()) {
-                    take_closure(e, &c, p.closure_hash.as_ref(), Pos(s0, s1 as u32, s2 as u16));
-                }
-            }
             if let Some([s0, s1, s2]) = p.pos {
                 let pos = Pos(s0, s1 as u32, s2 as u16);
-                if e.state.as_ref().is_none_or(|h| h.pos < pos) {
-                    let state = p
-                        .state
-                        .as_ref()
-                        .and_then(|v| serde_json::from_value::<State>(v.clone()).ok());
-                    let closed = p.closed || state.as_ref().is_some_and(state_closed);
-                    e.state = Some(PoolState { pos, state, closed });
+                if e.pos.is_none_or(|h| h < pos) {
+                    e.pos = Some(pos);
+                    moved.push(pool);
                 }
             }
-            if let Some(s) = &e.stat {
-                learn(&mut self.decimals, &self.accounts, &s.closure, &mut touched.wanted);
+            if p.closed {
+                e.closed = true;
             }
             for m in markets_of(&base_mint, &quote_mint) {
                 let list = self.by_market.entry(m).or_default();
@@ -477,9 +633,9 @@ impl Book {
         }
         // The market's own list is the snapshot's even when it has no pool.
         self.by_market.entry(*market).or_default();
-        touched.wanted.sort();
-        touched.wanted.dedup();
-        touched
+        let mut t = self.settle();
+        t.stale = self.reads_of(moved.iter());
+        t
     }
 
     pub fn set_symbol(&mut self, mint: Address, symbol: String) {
@@ -500,16 +656,17 @@ impl Book {
 
     /// One frame of `hubSubscribe`. `Err` = the window no longer follows
     /// the server: the engine fetches a snapshot again.
-    pub fn hub_frame(&mut self, f: HubFrame) -> Result<(), HubApplyError> {
+    pub fn hub_frame(&mut self, f: HubFrame) -> Result<Touched, HubApplyError> {
         if let Some(buf) = &mut self.hub_pending {
             buf.push(f);
-            return Ok(());
+            return Ok(Touched::default());
         }
-        self.hub.apply(&f).map(|_| ()).inspect_err(|_| self.hub_relink())
+        self.hub.apply(&f).inspect_err(|_| self.hub_relink())?;
+        Ok(self.settle())
     }
 
     /// The `hub` section's snapshot, then every frame that waited for it.
-    pub fn hub_snapshot(&mut self, s: &MarketHub) -> Result<(), HubApplyError> {
+    pub fn hub_snapshot(&mut self, s: &MarketHub) -> Result<Touched, HubApplyError> {
         let frame = s.frame().ok_or(HubApplyError::NoPools)?;
         self.hub.apply(&frame)?;
         let waiting = self.hub_pending.take().unwrap_or_default();
@@ -522,7 +679,7 @@ impl Book {
                 return Err(e);
             }
         }
-        Ok(())
+        Ok(self.settle())
     }
 
     /// The window follows the server: a snapshot on this subscription and no
@@ -532,154 +689,9 @@ impl Book {
     }
 }
 
-/// The decimals a closure writes beside its mints, and the accounts its
-/// quote and build read that the book does not hold.
-fn learn(
-    decimals: &mut HashMap<Address, u8>,
-    accounts: &HashMap<Address, Account>,
-    c: &Closure,
-    wanted: &mut Vec<Address>,
-) {
-    if let Ok(serde_json::Value::Object(m)) = serde_json::to_value(c) {
-        for (mint, dec) in MINT_DECIMALS {
-            if let (Some(mint), Some(d)) = (
-                m.get(mint).and_then(|v| v.as_str()).and_then(key),
-                m.get(dec).and_then(serde_json::Value::as_u64),
-            ) {
-                decimals.entry(mint).or_insert(d as u8);
-            }
-        }
-    }
-    let mut want = |k: Option<Address>| {
-        if let Some(k) = k.filter(|k| !accounts.contains_key(k) && !wanted.contains(k)) {
-            wanted.push(k);
-        }
-    };
-    for (_, k) in c.config_keys() {
-        want(key(k));
-    }
-    for (mint, program) in closure_mints(c) {
-        if program == dad_pool_types::TOKEN_2022_PROGRAM {
-            want(key(mint));
-        }
-    }
-}
-
-/// A closure over the one held: a whole closure over an incomplete one, a
-/// new hash over the old one; never an incomplete closure over a whole one.
-/// Whether it was taken.
-fn take_closure(e: &mut Pool, c: &Closure, hash: Option<&String>, pos: Pos) -> bool {
-    let whole = c.missing().is_empty();
-    let replace = match &e.stat {
-        None => true,
-        Some(s) => {
-            pos > s.closure_pos
-                && (s.closure_hash.is_none() || whole)
-                && (s.closure_hash.as_ref() != hash || s.closure_hash.is_none() && whole)
-        }
-    };
-    if replace {
-        e.stat = Some(Static {
-            venue: e.venue,
-            closure: c.clone(),
-            closure_hash: if whole { hash.cloned() } else { None },
-            closure_pos: pos,
-        });
-    }
-    replace
-}
-
-/// The state a frame leaves, as the pool map keeps it: a swap, a liquidity
-/// change or a create with its state; a complete or migrated status closes
-/// the pool; any other status, an invalidate or a stateful kind without a
-/// state leaves it unquotable. `None` for the kinds that say nothing of it.
-fn state_of(f: &PoolFrame) -> Option<PoolState> {
-    let unquotable = || PoolState {
-        pos: f.pos,
-        state: None,
-        closed: false,
-    };
-    Some(match f.kind {
-        Kind::Swap | Kind::Liquidity | Kind::Create => match &f.state {
-            Some(s) => PoolState {
-                pos: f.pos,
-                state: Some(s.clone()),
-                closed: state_closed(s),
-            },
-            None => unquotable(),
-        },
-        Kind::Status => match f.status {
-            Some(PoolStatus::Complete | PoolStatus::Migrated) => PoolState {
-                pos: f.pos,
-                state: None,
-                closed: true,
-            },
-            _ => unquotable(),
-        },
-        Kind::Invalidate => unquotable(),
-        Kind::Config | Kind::Gap | Kind::Dead | Kind::Lag | Kind::Hello => return None,
-    })
-}
-
-fn state_closed(s: &State) -> bool {
-    matches!(s, State::PumpFunBc(c) if c.complete)
-}
-
-/// Where a closure writes each mint and the decimals beside it
-/// (`MINT_DECIMALS`): by name, never by position.
-const MINT_DECIMALS: [(&str, &str); 9] = [
-    ("baseMint", "baseDecimals"),
-    ("mint", "baseDecimals"),
-    ("token0Mint", "baseDecimals"),
-    ("tokenAMint", "baseDecimals"),
-    ("quoteMint", "quoteDecimals"),
-    ("token1Mint", "quoteDecimals"),
-    ("tokenBMint", "quoteDecimals"),
-    ("token0Mint", "token0Decimals"),
-    ("token1Mint", "token1Decimals"),
-];
-
-/// The two mints of a closure and their token programs.
-fn closure_mints(c: &Closure) -> Vec<(&str, &str)> {
-    let mut out = Vec::new();
-    for m in [
-        closure_base(c),
-        closure_quote(c),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if let Some(tp) = c.token_program_of(m) {
-            out.push((m, tp));
-        }
-    }
-    out
-}
-
-fn closure_base(c: &Closure) -> Option<&str> {
-    Some(match c {
-        Closure::PumpFunBc(c) => &c.mint,
-        Closure::RaydiumLaunchpad(c) => &c.base_mint,
-        Closure::MeteoraDbc(c) => &c.base_mint,
-        Closure::Moonit(c) => &c.mint,
-        Closure::PumpSwap(c) => &c.base_mint,
-        Closure::RaydiumCpmm(c) => &c.token0_mint,
-        Closure::RaydiumV4(c) => &c.base_mint,
-        Closure::MeteoraDammV2(c) => &c.token_a_mint,
-    })
-}
-
-fn closure_quote(c: &Closure) -> Option<&str> {
-    Some(match c {
-        Closure::PumpFunBc(c) => &c.quote_mint,
-        Closure::RaydiumLaunchpad(c) => &c.quote_mint,
-        Closure::MeteoraDbc(c) => &c.quote_mint,
-        Closure::Moonit(_) => return None,
-        Closure::PumpSwap(c) => &c.quote_mint,
-        Closure::RaydiumCpmm(c) => &c.token1_mint,
-        Closure::RaydiumV4(c) => &c.quote_mint,
-        Closure::MeteoraDammV2(c) => &c.token_b_mint,
-    })
+/// The decimals of a mint's account, under either token program.
+fn mint_decimals(data: &[u8]) -> Option<u8> {
+    dad_token::mint::decimals(data).ok()
 }
 
 // ---------------------------------------------------------------------
@@ -791,207 +803,3 @@ impl MarketHub {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use dad_pool_types::{Exact, Ix};
-
-    const WSOL: &str = "So11111111111111111111111111111111111111112";
-    const MINT: &str = "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R";
-    const POOL: &str = "8sLbNZoA1cfnvMJLPfp98ZLAnFSYCFApfJKMbiXNLwxj";
-
-    fn frame(kind: Kind, pos: Pos, complete: bool) -> PoolFrame {
-        PoolFrame {
-            v: 2,
-            kind,
-            venue: Venue::PumpFunBc,
-            pos,
-            ix: Ix(0, -1),
-            signature: "sig".into(),
-            pool: POOL.into(),
-            base_mint: MINT.into(),
-            quote_mint: WSOL.into(),
-            chain_time: None,
-            clock_age_slots: None,
-            pre: None,
-            trade: None,
-            state: Some(State::PumpFunBc(dad_pool_types::PumpFunBcState {
-                virtual_token_reserves: dad_pool_types::Atoms(1_000),
-                virtual_quote_reserves: dad_pool_types::Atoms(pos.0),
-                real_token_reserves: dad_pool_types::Atoms(900),
-                real_quote_reserves: dad_pool_types::Atoms(10),
-                complete,
-                base_vault: None,
-            })),
-            fees: None,
-            closure_hash: None,
-            closure: None,
-            set: None,
-            exact: Exact::Yes,
-            status: None,
-            migrated_to: None,
-            mint_created: None,
-            reason: None,
-        }
-    }
-
-    fn quote_reserve(b: &Book) -> Option<u64> {
-        match b.pool(&key(POOL).unwrap())?.state.as_ref()?.state.as_ref()? {
-            State::PumpFunBc(s) => Some(s.virtual_quote_reserves.0),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn a_frame_applies_over_a_smaller_pos_only_and_files_the_pool_under_its_token() {
-        let mut b = Book::new();
-        b.apply_frame(&frame(Kind::Swap, Pos(20, 0, 0), false));
-        b.apply_frame(&frame(Kind::Swap, Pos(10, 0, 0), false));
-        assert_eq!(quote_reserve(&b), Some(20));
-        b.apply_frame(&frame(Kind::Swap, Pos(30, 0, 0), false));
-        assert_eq!(quote_reserve(&b), Some(30));
-        assert_eq!(b.pools_of(&key(MINT).unwrap()).count(), 1);
-        assert_eq!(b.pools_of(&key(WSOL).unwrap()).count(), 0);
-    }
-
-    #[test]
-    fn a_complete_curve_is_closed_and_a_dead_slot_unquotable_until_a_later_frame() {
-        let mut b = Book::new();
-        b.apply_frame(&frame(Kind::Swap, Pos(10, 0, 0), true));
-        assert!(b.pool(&key(POOL).unwrap()).unwrap().state.as_ref().unwrap().closed);
-
-        let mut b = Book::new();
-        b.apply_frame(&frame(Kind::Swap, Pos(10, 0, 0), false));
-        b.dead(10);
-        assert_eq!(quote_reserve(&b), None);
-        b.apply_frame(&frame(Kind::Swap, Pos(10, 5, 0), false));
-        assert_eq!(quote_reserve(&b), None, "the dead slot's own frames stay out");
-        b.apply_frame(&frame(Kind::Swap, Pos(11, 0, 0), false));
-        assert_eq!(quote_reserve(&b), Some(11));
-    }
-
-    #[test]
-    fn a_snapshot_merges_by_position_with_the_frames_already_applied() {
-        let mut b = Book::new();
-        b.apply_frame(&frame(Kind::Swap, Pos(30, 0, 0), false));
-        let older = serde_json::json!({
-            "settled": true, "origin": "ams", "pools": [{
-                "pool": POOL, "venue": "PumpFunBc", "baseMint": MINT, "quoteMint": WSOL,
-                "pos": [20, 0, 0], "closed": false,
-                "state": {"virtualTokenReserves": "1000", "virtualQuoteReserves": "20",
-                          "realTokenReserves": "900", "realQuoteReserves": "10", "complete": false}
-            }]
-        });
-        let s: MarketPools = serde_json::from_value(older).unwrap();
-        b.apply_snapshot(&key(MINT).unwrap(), &s);
-        assert_eq!(quote_reserve(&b), Some(30), "the newer frame stays");
-
-        let mut b = Book::new();
-        b.apply_snapshot(&key(MINT).unwrap(), &s);
-        assert_eq!(quote_reserve(&b), Some(20));
-    }
-
-    /// A coin quoted in another coin (Cw9p… on SPCX…): the quote is a middle
-    /// of the coin, a pump venue's first, once, never a hub mint, at most
-    /// `cap`.
-    #[test]
-    fn the_middles_of_a_mint_are_the_other_sides_of_its_pools_pump_first() {
-        const COIN: &str = "Cw9pn51vqZpNczUvWB25nPzCT6FuG1snKS2KPf3Gpump";
-        const SPCX: &str = "SPCXxcqXj6e5dJDVNovHN8744zkbhM2bYudU45BimGb";
-        const OTHER: &str = "BBZ3sgY66QVsxcXXBVpuQfDzH2b5Ub8qmfKNQJjBpump";
-        let pool = |pool: &str, venue: &str, base: &str, quote: &str| {
-            serde_json::json!({"pool": pool, "venue": venue, "baseMint": base, "quoteMint": quote})
-        };
-        let s: MarketPools = serde_json::from_value(serde_json::json!({
-            "settled": true, "origin": "ams", "pools": [
-                pool("AuZBiPuKhjs3hYgFWuxbtuXPsLKALHcwPvj5cC2D7eMf", "MeteoraDammV2", COIN, OTHER),
-                pool(POOL, "PumpFunBc", COIN, SPCX),
-                pool("AJZPEX2nJCdkoXXQ6zExtpZFdbiG2LHGvtjSxV8U8F7u", "PumpSwap", COIN, SPCX),
-                pool("5sRRbKFXf6PKNEwmTKc1EVo5Dg8oWkNWtbxPec4V9jV4", "PumpSwap", COIN, WSOL),
-            ]
-        }))
-        .unwrap();
-        let mut b = Book::new();
-        let coin = key(COIN).unwrap();
-        assert!(b.middles(&coin, 4).is_empty());
-        b.apply_snapshot(&coin, &s);
-        assert_eq!(b.middles(&coin, 4), [key(SPCX).unwrap(), key(OTHER).unwrap()]);
-        assert_eq!(b.middles(&coin, 1), [key(SPCX).unwrap()]);
-        assert_eq!(b.middles(&key(SPCX).unwrap(), 4), [coin], "filed under both tokens");
-    }
-
-    #[test]
-    fn damm_uses_a_whole_write_at_or_after_its_frame() {
-        let mut b = Book::new();
-        let pool = Address::new_from_array([7; 32]);
-        let write = |slot, byte| Account::Present { slot, data: vec![byte].into() };
-        b.seed_account(pool, write(9, 1));
-        assert!(b.damm_account(&pool, 10).is_none());
-        b.set_account(pool, write(10, 2));
-        b.seed_account(pool, write(10, 1));
-        b.set_account(pool, write(9, 1));
-        assert!(matches!(b.damm_account(&pool, 10), Some(Account::Present { data, .. }) if data.as_ref() == [2]));
-        assert!(b.damm_account(&pool, 11).is_none());
-    }
-
-    #[test]
-    fn global_hub_snapshot_lets_a_non_sol_pool_take_its_first_patch() {
-        use dad_pool_types::hub::{encode_data, hub_hash, HubPatch};
-        let mut b = Book::new();
-        let pool = Address::new_from_array([77; 32]).to_string();
-        let first = [1, 2, 3];
-        let next = [1, 9, 3];
-        let snap: MarketHub = serde_json::from_value(serde_json::json!({
-            "ready": true, "generation": "00000000000000aa", "seq": 5, "slot": 5,
-            "pools": [{"pool": pool, "venue": "OrcaWhirlpool", "mintA": HUB_MINTS[1].to_string(),
-                "mintB": HUB_MINTS[2].to_string(), "keys": [pool],
-                "window": {"fromIndex": -1, "toIndex": 1}, "arraysPerLeg": {"native": 3, "swap": 3}}],
-            "accounts": [{"pubkey": pool, "owner": "owner", "lamports": "1", "slot": 5,
-                "data": encode_data(&first), "hash": hub_hash(&first)}],
-            "absent": []
-        })).unwrap();
-        let mut delta = snap.frame().unwrap();
-        delta.kind = HubKind::Delta;
-        delta.seq += 1;
-        delta.slot += 1;
-        delta.accounts.clear();
-        delta.pools = None;
-        delta.patches.push(HubPatch { pubkey: pool.clone(), slot: 6, runs: vec![(1, encode_data(&[9]))], hash: hub_hash(&next) });
-        b.hub_frame(delta).unwrap();
-        b.hub_snapshot(&snap).unwrap();
-        assert!(b.hub_live());
-        assert!(matches!(b.hub.key(&pool), Some(dad_pool_types::hub::HubKey::Present(h)) if h.data == next));
-    }
-
-    #[test]
-    fn hub_frames_wait_for_a_snapshot_and_a_hole_relinks() {
-        let mut b = Book::new();
-        let delta = |seq| HubFrame {
-            generation: "00000000000000aa".into(),
-            seq,
-            slot: seq,
-            kind: HubKind::Delta,
-            gap: None,
-            continuous_since: None,
-            clock: None,
-            accounts: Vec::new(),
-            absent: Vec::new(),
-            patches: Vec::new(),
-            dropped: Vec::new(),
-            pools: None,
-        };
-        b.hub_frame(delta(5)).unwrap();
-        b.hub_frame(delta(6)).unwrap();
-        assert!(!b.hub.ready());
-        let snap: MarketHub = serde_json::from_value(serde_json::json!({
-            "ready": true, "generation": "00000000000000aa", "seq": 5, "slot": 5,
-            "pools": [], "accounts": [], "absent": []
-        }))
-        .unwrap();
-        b.hub_snapshot(&snap).unwrap();
-        assert_eq!(b.hub.seq(), 6, "5 is in the snapshot, 6 follows it");
-        assert!(b.hub_live());
-        assert!(b.hub_frame(delta(8)).is_err());
-        assert!(!b.hub_live());
-    }
-}

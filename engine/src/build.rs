@@ -1,19 +1,15 @@
-//! **The build**: a route of the book into an unsigned transaction, with the
-//! same steps as the solana.dad server's `buildSwap`: each
-//! step's pool from the hub window or the book, the venue configs, the mints
-//! and the `swap` program's config from the accounts the book holds, then
-//! `dad_swapbuild::swap::build`. The blockhash is the caller's.
+//! **The build**: a route of the book into an unsigned transaction, by the
+//! router's assembler (`dad_assembler::build`): each step's pool pinned in
+//! the router's market as the search priced it, the `swap` program's deploy
+//! as the chain holds it, the wallet's own accounts the legs read. The
+//! blockhash is the caller's.
 
-use dad_pool_types::Atoms;
-use dad_swapbuild::decline::{BuildError, Decline, NotReady, NotReadyReason, Reason};
-use dad_swapbuild::native::{Built, ClosureSource, Priority, TxVersion, UserAccount};
-use dad_swapbuild::plan::{self, QuoteResponse, RoutePlanStep, SwapInfo};
-use dad_swapbuild::ix::tx::{
-    create_ata_idempotent_ix, r, rs, unsigned_v0_wire, unsigned_v1_wire, w, TransactionConfig,
-};
-use dad_swapbuild::native::{priority_of, serialize_as, v0_budget};
-use dad_swapbuild::swap::{RouteHop, SwapDeploy, SwapRequest};
-use dad_swapbuild::{Address, Direction, Hash, Instruction};
+use std::collections::HashMap;
+
+use dad_assembler::{Declined, Fact, Planned, Priority, Request, WalletFacts};
+use dad_search::market::{Market, Pinned};
+use dad_tx::wire::{self, Version};
+use dad_venue::{Account as ChainAccount, AccountMeta, Accounts, Address, Held, Instruction};
 
 use crate::book::{Account, Book};
 use crate::route::Route;
@@ -22,7 +18,7 @@ use crate::wallets::TokenAccount;
 /// A blockhash and how long it lives.
 #[derive(Debug, Clone)]
 pub struct Blockhash {
-    pub hash: Hash,
+    pub hash: [u8; 32],
     pub last_valid_block_height: u64,
     pub slot: u64,
 }
@@ -31,210 +27,204 @@ pub struct Blockhash {
 #[derive(Debug, Clone)]
 pub struct BuildAsk {
     pub user: Address,
-    pub user_accounts: Vec<(Address, UserAccount)>,
-    pub priority: Option<Priority>,
+    /// The wallet's accounts known to be on chain: its associated token
+    /// accounts the wallet's inventory shows.
+    pub known: Vec<Address>,
+    /// The wallet's own accounts the legs read ([`trader_reads`]), as read.
+    pub trader_accounts: Vec<(Address, Account)>,
+    /// The priority fee, in lamports.
+    pub priority_lamports: u64,
     /// `None`: v0 when it fits, v1 otherwise.
-    pub tx_version: Option<TxVersion>,
+    pub version: Option<Version>,
     pub blockhash: Blockhash,
-    pub rent_lamports_per_byte: u64,
 }
 
-/// The route as the `/quote` answer `buildSwap` takes, checked into a plan by
-/// the same code the server checks a client's quote with.
-pub fn plan_of(r: &Route) -> Result<plan::Plan, BuildError> {
-    let q = QuoteResponse {
-        input_mint: r.ask.input.to_string(),
-        in_amount: Atoms(r.in_amount),
-        output_mint: r.ask.output.to_string(),
-        out_amount: Atoms(r.out_amount),
-        other_amount_threshold: Some(Atoms(r.threshold)),
-        swap_mode: match r.ask.mode {
-            Direction::ExactIn => "ExactIn",
-            Direction::ExactOut => "ExactOut",
+/// **A swap, built**: its instructions, the unsigned transaction and what it
+/// declares.
+#[derive(Debug, Clone)]
+pub struct Built {
+    pub instructions: Vec<Instruction>,
+    /// The place of the `swap` program's instruction among them.
+    pub swap_at: usize,
+    pub version: Version,
+    pub compute_units: u32,
+    pub loaded_bytes: u32,
+    pub priority_lamports: u64,
+    /// The least the swap delivers, and the most it takes.
+    pub min_return: u64,
+    pub max_amount_in: u64,
+    /// The unsigned transaction.
+    pub wire: Vec<u8>,
+    pub last_valid_block_height: u64,
+}
+
+/// Why a route is not built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BuildError {
+    /// The `swap` program's deploy, the chain's clock or the rent are not
+    /// read yet.
+    NotReady(&'static str),
+    /// A step's pool is not held any more.
+    PoolGone(Address),
+    /// The assembler declined, with its word and its reason.
+    Declined(Declined),
+    /// The bytes do not go on the wire.
+    Wire(&'static str),
+}
+
+impl std::fmt::Display for BuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BuildError::NotReady(what) => write!(f, "not ready: {what}"),
+            BuildError::PoolGone(p) => write!(f, "the pool {p} is not held"),
+            BuildError::Declined(d) => write!(f, "{}: {d:?}", d.label()),
+            BuildError::Wire(why) => write!(f, "wire: {why}"),
         }
-        .to_string(),
-        slippage_bps: r.ask.slippage_bps,
-        platform_fee: None,
-        route_plan: r
-            .steps
-            .iter()
-            .map(|s| RoutePlanStep {
-                swap_info: SwapInfo {
-                    amm_key: s.pool.to_string(),
-                    input_mint: s.input.to_string(),
-                    output_mint: s.output.to_string(),
-                    in_amount: Atoms(s.in_amount),
-                    out_amount: Atoms(s.out_amount),
-                    walk_steps: s.walk_steps,
-                },
-                percent: Some(100),
-                bps: None,
-            })
-            .collect(),
-    };
-    plan::from_quote(&q)
+    }
+}
+
+/// The wallet's own accounts the legs of `route` read (a venue's volume
+/// account of the trader): what the build reads with the wallet's accounts.
+pub fn trader_reads(book: &Book, route: &Route, user: &Address) -> Vec<Address> {
+    let market = book.market();
+    let mut out = Vec::new();
+    for s in route.found.steps.iter() {
+        if let Some(pin) = market.pool_id(&s.pool).and_then(|id| market.pool(id)) {
+            for k in pin.held().pool.trader_reads(user) {
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What the wallet's inventory says of its accounts.
+struct Facts<'a>(&'a [Address]);
+
+impl WalletFacts for Facts<'_> {
+    fn fact(&self, account: &Address) -> Fact {
+        if self.0.contains(account) {
+            Fact::Exists
+        } else {
+            Fact::NotKnown
+        }
+    }
+}
+
+/// A step's accounts: the wallet's own as read for this build, then the
+/// market's moment the pool was priced on.
+struct Over<'a> {
+    trader: &'a HashMap<Address, Held>,
+    held: &'a dyn Accounts,
+}
+
+impl Accounts for Over<'_> {
+    fn get(&self, key: &Address) -> Held {
+        match self.trader.get(key) {
+            Some(h) => h.clone(),
+            None => self.held.get(key),
+        }
+    }
 }
 
 /// The unsigned transaction of `route` for `a.user`.
 pub fn build(book: &Book, route: &Route, a: &BuildAsk) -> Result<Built, BuildError> {
-    let plan = plan_of(route)?;
-    let deploy = SwapDeploy::DADMM;
-
-    enum Found<'b> {
-        Hub(dad_pool_types::hub::HubVenue),
-        Frame(&'b crate::book::Static, Option<&'b dad_pool_types::State>),
+    let market = book.market();
+    let deploy = book.deploy.as_ref().ok_or(BuildError::NotReady("the swap program's config"))?;
+    let clock = market.clock().ok_or(BuildError::NotReady("the chain's clock"))?;
+    let rent = match book.account(&dad_token::address::RENT_SYSVAR) {
+        Some(Account::Present { account, .. }) => dad_token::rent::lamports_per_byte(&account.data),
+        _ => None,
     }
-    let mut found: Vec<Found<'_>> = Vec::with_capacity(plan.hops.len());
-    for (at, (hop, step)) in plan.hops.iter().zip(&route.steps).enumerate() {
-        if let Some(venue) = step.hub {
-            found.push(Found::Hub(venue));
-            continue;
-        }
-        let Some(p) = book.pool(&hop.amm_key) else {
-            return Err(Decline::new(Reason::PoolUnknown, "the book holds no such pool")
-                .at(at)
-                .into());
-        };
-        let Some(stat) = &p.stat else {
-            return Err(Decline::new(Reason::PoolUnknown, "no closure for this pool")
-                .at(at)
-                .into());
-        };
-        if p.state.as_ref().is_some_and(|s| s.closed) {
-            return Err(Decline::new(Reason::PoolClosed, "the pool is complete or migrated")
-                .at(at)
-                .into());
-        }
-        found.push(Found::Frame(
-            stat,
-            p.state.as_ref().and_then(|s| s.state.as_ref()),
-        ));
+    .ok_or(BuildError::NotReady("the rent"))?;
+    let mut pins = Vec::with_capacity(route.found.steps.len());
+    for s in route.found.steps.iter() {
+        let pin = market
+            .pool_id(&s.pool)
+            .and_then(|id| market.pool(id))
+            .ok_or(BuildError::PoolGone(s.pool))?;
+        pins.push(pin);
     }
-    let uses_hub = found.iter().any(|f| matches!(f, Found::Hub(_)));
-    if uses_hub && !book.hub_live() {
-        return Err(NotReady::new(
-            NotReadyReason::HubNotReady,
-            "the hub window does not follow the server",
-        )
-        .into());
-    }
-
-    // The accounts the legs read: the venue configs of every frame step, the
-    // `swap` config, and every mint of the route the book holds.
-    let mut accounts: Vec<(Address, Vec<u8>)> = Vec::new();
-    for (at, (f, hop)) in found.iter().zip(&plan.hops).enumerate() {
-        let Found::Frame(stat, _) = f else {
-            continue;
-        };
-        let static_part = dad_swapbuild::closure::from_frame(stat.venue, hop.amm_key, &stat.closure)
-            .map_err(|d| d.at(at))?;
-        for k in dad_swapbuild::config::config_accounts(&static_part, &hop.amm_key) {
-            if accounts.iter().any(|(x, _)| *x == k) {
-                continue;
-            }
-            match book.account(&k) {
-                Some(Account::Present { data, .. }) => accounts.push((k, data.to_vec())),
-                Some(Account::Absent { .. }) if stat.venue == dad_pool_types::Venue::Moonit => {
-                    return Err(Decline::new(Reason::PoolClosed, "the Moonit curve account is closed")
-                        .at(at)
-                        .into());
-                }
-                Some(Account::Absent { .. }) => {
-                    return Err(NotReady::new(
-                        NotReadyReason::VenueConfigNotReady,
-                        format!("{k} is not on chain"),
-                    )
-                    .into());
-                }
-                None => {
-                    return Err(NotReady::new(
-                        NotReadyReason::VenueConfigNotReady,
-                        format!("{k} is not held yet"),
-                    )
-                    .into());
-                }
-            }
-        }
-    }
-    match book.account(&deploy.config) {
-        Some(Account::Present { data, .. }) => accounts.push((deploy.config, data.to_vec())),
-        Some(Account::Absent { .. }) => {
-            return Err(Decline::new(
-                Reason::ProgramNotDeployed,
-                "the swap program's config is not on chain",
-            )
-            .into());
-        }
-        None => {
-            return Err(NotReady::new(
-                NotReadyReason::VenueConfigNotReady,
-                format!("{} is not held yet", deploy.config),
-            )
-            .into());
-        }
-    }
-    for hop in &plan.hops {
-        for m in [hop.input_mint, hop.output_mint] {
-            if accounts.iter().any(|(x, _)| *x == m) {
-                continue;
-            }
-            if let Some(Account::Present { data, .. }) = book.account(&m) {
-                accounts.push((m, data.to_vec()));
-            }
-        }
-    }
-
-    let hops: Vec<RouteHop<'_>> = found
+    let trader: HashMap<Address, Held> = a
+        .trader_accounts
         .iter()
-        .map(|f| match f {
-            Found::Hub(venue) => RouteHop::Hub { venue: *venue },
-            Found::Frame(stat, state) => RouteHop::Frame {
-                venue: stat.venue,
-                closure: &stat.closure,
-                closure_source: ClosureSource::Ram,
-                state: *state,
-            },
+        .map(|(k, acc)| {
+            let h = match acc {
+                Account::Present { account, .. } => Held::Present(account.clone()),
+                Account::Absent { .. } => Held::Absent,
+            };
+            (*k, h)
         })
         .collect();
-    let data = |k: &Address| match book.hub.key(&k.to_string()) {
-        Some(dad_pool_types::hub::HubKey::Present(h)) => Some(h.data.clone()),
-        _ => None,
+    let overs: Vec<(&dyn dad_venue::Pool, Over<'_>)> = pins
+        .iter()
+        .map(|pin| {
+            let h = pin.held();
+            (h.pool, Over { trader: &trader, held: h.accounts })
+        })
+        .collect();
+    let facts = Facts(&a.known);
+    let routes = [route.found];
+    let attempt = |version: Version| {
+        let req = Request {
+            trader: a.user,
+            recipient: a.user,
+            payer: a.user,
+            mode: route.ask.mode,
+            slippage_bps: route.ask.slippage_bps,
+            min_profit: None,
+            fee: None,
+            tip: None,
+            priority: if a.priority_lamports > 0 { Priority::Total(a.priority_lamports) } else { Priority::None },
+            wrap_sol: true,
+            version,
+            deploy,
+            images: &[],
+            blockhash: Some(a.blockhash.hash),
+            wallet: &facts,
+            clock: &clock,
+            rent,
+        };
+        let mut held = overs.iter().map(|(p, o)| (*p, o as &dyn Accounts));
+        Planned::with_routes(&routes, || held.next(), |planned| {
+            dad_assembler::build(planned, &req, &mut dad_assembler::BuildScratch::new())
+        })
     };
-    let known = |k: &Address| book.hub.key(&k.to_string()).is_some();
-    let hub_source = dad_swapbuild::hub::HubSource {
-        data: &data,
-        known: &known,
+    let (built, version) = match a.version {
+        Some(v) => (attempt(v), v),
+        None => match attempt(Version::V0) {
+            Err(Declined::WireLimit) => (attempt(Version::V1), Version::V1),
+            other => (other, Version::V0),
+        },
     };
-    dad_swapbuild::swap::build(&SwapRequest {
-        user: a.user,
-        plan: &plan,
-        hops: &hops,
-        hub: uses_hub.then_some(&hub_source),
-        deploy,
-        accounts: &accounts,
-        user_accounts: &a.user_accounts,
-        priority: a.priority,
-        tip: None,
-        tx_version: a.tx_version,
-        blockhash: a.blockhash.hash.clone(),
+    let b = built.map_err(BuildError::Declined)?;
+    Ok(Built {
+        swap_at: usize::from(b.swaps.first().copied().unwrap_or(0)),
+        version,
+        compute_units: b.compute_units,
+        loaded_bytes: b.config.loaded_accounts_data_size_limit.unwrap_or(b.loaded_bytes),
+        priority_lamports: b.priority_lamports,
+        min_return: b.min_return,
+        max_amount_in: b.max_amount_in,
+        wire: b.transaction.ok_or(BuildError::Wire("no bytes written"))?,
+        instructions: b.instructions,
         last_valid_block_height: a.blockhash.last_valid_block_height,
-        blockhash_slot: a.blockhash.slot,
-        rent_lamports_per_byte: a.rent_lamports_per_byte,
     })
 }
 
 /// Only positively seen, canonical ATAs of the route. An empty or partial
 /// inventory proves no absence, and wSOL wrapping keeps its normal setup.
-pub(crate) fn ata_hints(user: &Address, mints: impl IntoIterator<Item = Address>, accounts: &[(String, TokenAccount)]) -> Vec<(Address, UserAccount)> {
+pub(crate) fn ata_hints(user: &Address, mints: impl IntoIterator<Item = Address>, accounts: &[(String, TokenAccount)]) -> Vec<Address> {
     let mut hints = Vec::new();
     for mint in mints.into_iter().filter(|m| *m != crate::WSOL) {
         let name = mint.to_string();
         for (key, a) in accounts.iter().filter(|(_, a)| a.mint == name) {
             if !crate::wallets::TOKEN_PROGRAMS.contains(&a.program.as_str()) { continue; }
             let Ok(program) = a.program.parse() else { continue };
-            let ata = dad_swapbuild::pda::ata(user, &program, &mint);
-            let hint = (ata, UserAccount::Exists);
-            if *key == ata.to_string() && !hints.contains(&hint) { hints.push(hint); }
+            let Some(ata) = dad_token::pda::ata(user, &program, &mint) else { continue };
+            if *key == ata.to_string() && !hints.contains(&ata) { hints.push(ata); }
         }
     }
     hints
@@ -271,7 +261,7 @@ impl Gather {
         let first = held.first()?;
         let program: Address = first.1.program.parse().ok()?;
         let decimals = first.1.decimals;
-        let ata = dad_swapbuild::pda::ata(user, &program, mint).to_string();
+        let ata = dad_token::pda::ata(user, &program, mint)?.to_string();
         let have = held.iter().find(|(k, _)| *k == ata).map_or(0, |(_, a)| a.atoms);
         if have >= need {
             return None;
@@ -303,80 +293,74 @@ fn transfer_checked(g: &Gather, from: &Address, atoms: u64, to: &Address, owner:
     data.push(g.decimals);
     Instruction {
         program_id: g.program,
-        accounts: vec![w(from), r(&g.mint), w(to), rs(owner)],
+        accounts: vec![
+            AccountMeta::new(*from, false),
+            AccountMeta::new_readonly(g.mint, false),
+            AccountMeta::new(*to, false),
+            AccountMeta::new_readonly(*owner, true),
+        ],
         data,
     }
 }
 
 /// `built` with the stray tokens moved into the wallet's associated account
-/// right before the swap: the same blockhash, the compute raised for them,
-/// the version chosen again.
+/// right before the swap: the same blockhash, the compute raised for them.
 pub fn gather(mut built: Built, g: &Gather, a: &BuildAsk) -> Result<Built, String> {
     let user = a.user;
-    let ata = dad_swapbuild::pda::ata(&user, &g.program, &g.mint);
-    let mut setup = built.setup_instructions.clone();
-    let created = setup.iter().any(|ix| {
-        ix.program_id == dad_signals::pubkeys::ATA_PROGRAM
-            && ix.data == [1u8]
+    let ata = dad_token::pda::ata(&user, &g.program, &g.mint).ok_or("no associated account")?;
+    let before = &built.instructions[..built.swap_at];
+    let created = before.iter().any(|ix| {
+        ix.program_id == dad_token::address::ASSOCIATED_TOKEN_PROGRAM
             && ix.accounts.get(1).is_some_and(|m| m.pubkey == ata)
     });
-    if !created && !a.user_accounts.contains(&(ata, UserAccount::Exists)) {
-        setup.push(create_ata_idempotent_ix(&user, &user, &g.mint, &g.program));
+    let mut setup = Vec::new();
+    if !created && !a.known.contains(&ata) {
+        if let Some((ix, _)) = dad_tx::ix::create_associated_account(&user, &user, &g.mint, &g.program, &()) {
+            setup.push(ix);
+        }
     }
     setup.extend(g.from.iter().map(|(from, atoms)| transfer_checked(g, from, *atoms, &ata, &user)));
-
     let n = g.from.len() as u32;
-    let cu = built
-        .compute_unit_limit
-        .saturating_add(GATHER_CU * n)
-        .min(dad_swapbuild::budget::CU_MAX);
-    let loaded = built.loaded_accounts_data_size_limit.saturating_add(GATHER_LOADED * n);
-    let (micro, lamports_v0, lamports_v1) = priority_of(a.priority, cu);
-
-    let mut body = setup.clone();
-    body.push(built.swap_instruction.clone());
-    body.extend(built.cleanup_instruction.clone());
-    body.extend(built.other_instructions.iter().cloned());
-    let budget = v0_budget(cu, micro);
-    let hash = a.blockhash.hash.clone();
-    let with_budget = || {
-        let mut v = budget.clone();
-        v.extend(body.iter().cloned());
-        v
-    };
-    let (version, wire) = serialize_as(
-        a.tx_version,
-        || unsigned_v0_wire(&user, &with_budget(), hash.clone()),
-        || {
-            let mut cfg = TransactionConfig::empty()
-                .with_compute_unit_limit(cu)
-                .with_loaded_accounts_data_size_limit(loaded);
-            if lamports_v1 > 0 {
-                cfg = cfg.with_priority_fee(lamports_v1);
-            }
-            unsigned_v1_wire(&user, &body, hash.clone(), cfg)
-        },
-    )
-    .map_err(|d| BuildError::from(d).to_string())?;
-
-    use base64::Engine;
-    built.transaction = base64::engine::general_purpose::STANDARD.encode(&wire);
-    built.wire_bytes = wire.len();
-    built.compute_unit_limit = cu;
-    built.loaded_accounts_data_size_limit = loaded;
-    match version {
-        dad_swapbuild::native::TxVersion::V0 => {
-            built.priority_fee_lamports = lamports_v0;
-            built.compute_budget_instructions = budget;
-        }
-        dad_swapbuild::native::TxVersion::V1 => {
-            built.priority_fee_lamports = lamports_v1;
-            built.compute_budget_instructions = Vec::new();
-        }
-    }
-    built.tx_version = version;
-    built.setup_instructions = setup;
+    built.compute_units = built
+        .compute_units
+        .saturating_add(GATHER_CU * (n + 1))
+        .min(dad_tx::budget::COMPUTE_UNITS_MOST);
+    built.loaded_bytes = built.loaded_bytes.saturating_add(GATHER_LOADED * n);
+    let at = built.swap_at;
+    let added = setup.len();
+    built.instructions.splice(at..at, setup);
+    built.swap_at += added;
+    built.wire = rewire(&built, &user, &a.blockhash.hash)?;
     Ok(built)
+}
+
+/// The transaction of `built`'s instructions again, its budget as `built`
+/// declares it now.
+fn rewire(built: &Built, user: &Address, blockhash: &[u8; 32]) -> Result<Vec<u8>, String> {
+    let budget = dad_token::address::COMPUTE_BUDGET_PROGRAM;
+    let unsigned = match built.version {
+        Version::V0 => {
+            let mut ixs = dad_tx::ix::compute_budget(built.compute_units, built.priority_lamports);
+            ixs.extend(built.instructions.iter().filter(|ix| ix.program_id != budget).cloned());
+            wire::v0(user, &ixs, blockhash)
+        }
+        Version::V1 => {
+            let config = wire::Config::budget(built.compute_units, built.loaded_bytes, built.priority_lamports);
+            wire::v1(user, &built.instructions, blockhash, &config)
+        }
+    };
+    unsigned
+        .and_then(wire::Unsigned::within_limit)
+        .map(wire::Unsigned::into_bytes)
+        .map_err(|e| format!("the gathered swap does not go on the wire: {}", e.label()))
+}
+
+/// The holding of an account as the chain says it, for the build.
+pub fn held_of(a: &Account) -> Held {
+    match a {
+        Account::Present { account, .. } => Held::Present(ChainAccount::clone(account)),
+        Account::Absent { .. } => Held::Absent,
+    }
 }
 
 #[cfg(test)]
@@ -404,13 +388,13 @@ mod gather_tests {
         let mint = uniq(2);
         let other = uniq(3);
         let program = T22.parse().unwrap();
-        let ata = dad_swapbuild::pda::ata(&user, &program, &mint);
+        let ata = dad_token::pda::ata(&user, &program, &mint).unwrap();
         let held = vec![
             (ata.to_string(), acct(&mint, 0)),
             (uniq(4).to_string(), acct(&mint, 150)),
-            (dad_swapbuild::pda::ata(&user, &program, &other).to_string(), acct(&other, 20)),
+            (dad_token::pda::ata(&user, &program, &other).unwrap().to_string(), acct(&other, 20)),
         ];
-        assert_eq!(ata_hints(&user, [mint, mint], &held), vec![(ata, UserAccount::Exists)]);
+        assert_eq!(ata_hints(&user, [mint, mint], &held), vec![ata]);
         assert!(ata_hints(&user, [mint], &[]).is_empty());
     }
 
@@ -419,7 +403,7 @@ mod gather_tests {
         let user = uniq(1);
         let mint = uniq(2);
         let program: Address = T22.parse().unwrap();
-        let ata = dad_swapbuild::pda::ata(&user, &program, &mint);
+        let ata = dad_token::pda::ata(&user, &program, &mint).unwrap();
         let stray = uniq(3);
 
         // The case that failed on chain: all in a stray, the ATA absent.

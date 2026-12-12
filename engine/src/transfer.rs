@@ -10,12 +10,9 @@
 //! is not there (the wallet pays its rent). An account a send or a burn of
 //! everything empties may be closed after it, its rent back to the wallet.
 
-use dad_swapbuild::ix::tx::{
-    close_account_ix, create_ata_idempotent_ix, r, rs, system_transfer_ix, unsigned_v0_wire, w,
-    MAX_TX_BYTES,
-};
-use dad_swapbuild::native::{priority_of, v0_budget, Priority, PriorityFee, PriorityFeeSource};
-use dad_swapbuild::{AccountMeta, Address, Instruction};
+use dad_tx::ix::{close_account, compute_budget, create_associated_account, transfer};
+use dad_tx::wire::MAX_BYTES_V0 as MAX_TX_BYTES;
+use dad_venue::{AccountMeta, Address, Instruction};
 
 use crate::build::Blockhash;
 use crate::wallets::TokenAccount;
@@ -80,7 +77,7 @@ pub fn sources(user: &Address, mint: &Address, accounts: &[(String, TokenAccount
     let first = held.first().ok_or("the wallet holds none of it")?;
     let program: Address = first.1.program.parse().map_err(|_| "its token program does not read".to_string())?;
     let decimals = first.1.decimals;
-    let ata = dad_swapbuild::pda::ata(user, &program, mint);
+    let ata = dad_token::pda::ata(user, &program, mint).ok_or("no associated account")?;
     held.sort_by(|a, b| (b.0 == ata).cmp(&(a.0 == ata)).then(b.1.atoms.cmp(&a.1.atoms)));
     let mut left = atoms;
     let mut out = Vec::new();
@@ -103,6 +100,18 @@ pub fn sources(user: &Address, mint: &Address, accounts: &[(String, TokenAccount
         decimals,
         from: out,
     })
+}
+
+fn w(k: &Address) -> AccountMeta {
+    AccountMeta::new(*k, false)
+}
+
+fn r(k: &Address) -> AccountMeta {
+    AccountMeta::new_readonly(*k, false)
+}
+
+fn rs(k: &Address) -> AccountMeta {
+    AccountMeta::new_readonly(*k, true)
 }
 
 /// A `*Checked` token instruction: the tag, the atoms, the decimals.
@@ -130,18 +139,20 @@ pub fn build(
     let mut body: Vec<Instruction> = Vec::new();
     let cu = match ask {
         SendAsk::Sol { to, lamports } => {
-            body.push(system_transfer_ix(user, to, *lamports));
+            body.push(transfer(user, to, *lamports));
             SOL_CU
         }
         SendAsk::Token { mint, to, atoms, close } => {
             let Sources { program, decimals, from } = sources(user, mint, accounts, *atoms)?;
-            let dest = dad_swapbuild::pda::ata(to, &program, mint);
-            body.push(create_ata_idempotent_ix(user, to, mint, &program));
+            let dest = dad_token::pda::ata(to, &program, mint).ok_or("the recipient has no associated account")?;
+            let (open, _) = create_associated_account(user, to, mint, &program, &())
+                .ok_or("the recipient has no associated account")?;
+            body.push(open);
             let mut closes = 0;
             for (src, take, emptied) in &from {
                 body.push(checked(&program, 12, vec![w(src), r(mint), w(&dest), rs(user)], *take, decimals));
                 if *close && *emptied {
-                    body.push(close_account_ix(&program, src, user, user));
+                    body.push(close_account(&program, src, user, user));
                     closes += 1;
                 }
             }
@@ -153,22 +164,16 @@ pub fn build(
             for (src, take, emptied) in &from {
                 body.push(checked(&program, 15, vec![w(src), w(mint), rs(user)], *take, decimals));
                 if *close && *emptied {
-                    body.push(close_account_ix(&program, src, user, user));
+                    body.push(close_account(&program, src, user, user));
                     closes += 1;
                 }
             }
             TAKE_CU * from.len() as u32 + CLOSE_CU * closes
         }
     };
-    let priority = Priority {
-        fee: PriorityFee::Lamports(priority_lamports),
-        source: PriorityFeeSource::Client,
-        max_lamports: None,
-    };
-    let (micro, ..) = priority_of(Some(priority), cu);
-    let mut all = v0_budget(cu, micro);
+    let mut all = compute_budget(cu, priority_lamports);
     all.extend(body);
-    let wire = unsigned_v0_wire(user, &all, blockhash.hash.clone()).map_err(|e| e.label().to_string())?;
+    let wire = dad_tx::wire::v0(user, &all, &blockhash.hash).map_err(|e| e.label().to_string())?.into_bytes();
     if wire.len() > MAX_TX_BYTES {
         return Err(format!("{} bytes, over the {MAX_TX_BYTES} a transaction holds", wire.len()));
     }
@@ -178,7 +183,6 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dad_swapbuild::Hash;
 
     const SPL: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
@@ -197,7 +201,7 @@ mod tests {
 
     fn hash() -> Blockhash {
         Blockhash {
-            hash: Hash::new_from_array([7; 32]),
+            hash: [7; 32],
             last_valid_block_height: 100,
             slot: 1,
         }
@@ -206,7 +210,7 @@ mod tests {
     #[test]
     fn the_associated_account_goes_first_then_the_largest() {
         let (user, mint) = (uniq(1), uniq(2));
-        let ata = dad_swapbuild::pda::ata(&user, &SPL.parse().unwrap(), &mint);
+        let ata = dad_token::pda::ata(&user, &SPL.parse().unwrap(), &mint).unwrap();
         let held = vec![
             (uniq(3).to_string(), acct(&mint, 50)),
             (uniq(4).to_string(), acct(&mint, 200)),
@@ -224,7 +228,7 @@ mod tests {
     fn what_is_built_is_what_the_device_signs() {
         let policy = dad_vault::Policy::default();
         let (user, mint, to) = (uniq(1), uniq(2), uniq(6));
-        let ata = dad_swapbuild::pda::ata(&user, &SPL.parse().unwrap(), &mint);
+        let ata = dad_token::pda::ata(&user, &SPL.parse().unwrap(), &mint).unwrap();
         let held = vec![(ata.to_string(), acct(&mint, 100)), (uniq(3).to_string(), acct(&mint, 50))];
         let me = user.to_bytes();
         let read = |ask: SendAsk| {

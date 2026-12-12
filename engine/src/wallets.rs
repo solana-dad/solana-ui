@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use dad_swapbuild::Address;
+use dad_venue::Address;
 use serde_json::{json, Value};
 
 use crate::api::{Holding, TOKEN_2022, TOKEN_PROGRAM};
@@ -186,7 +186,7 @@ mod tests {
     fn the_token_programs_are_the_chains() {
         assert_eq!(TOKEN_PROGRAM, "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
         assert_eq!(TOKEN_2022, "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
-        assert_eq!(dad_pool_types::TOKEN_2022_PROGRAM.to_string(), TOKEN_2022);
+        assert_eq!(dad_token::address::TOKEN_2022_PROGRAM.to_string(), TOKEN_2022);
     }
 
     #[test]
