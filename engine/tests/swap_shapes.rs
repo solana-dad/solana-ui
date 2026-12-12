@@ -12,7 +12,7 @@ use dad_desktop_engine::build::{build, BuildAsk, Blockhash, Built};
 use dad_desktop_engine::dad_token::address::{
     SYSTEM_PROGRAM as SYSTEM, TOKEN_PROGRAM as TOKEN, WRAPPED_SOL_MINT as WSOL_MINT,
 };
-use dad_desktop_engine::route::{route, Ask, Direction};
+use dad_desktop_engine::route::{route, Ask, Direction, NoRoute};
 use dad_desktop_engine::Address;
 use dad_tx::wire::{self, Version};
 use dad_vault::sign::{check, inspect, sign_swap, Version as SignedVersion};
@@ -534,4 +534,68 @@ fn one_review_signs_the_swap_of_every_wallet() {
     assert_eq!(answers[2], Err(VaultError::NotFound(STRANGER.to_string())));
     assert!(d.view().review.is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the app quoted before the router's crates, on these accounts: each
+/// ask's output, its slippage bound and the venues of its steps, to the atom.
+/// `None` is a refusal: the curve holds one lamport of SOL, so the program
+/// cannot pay a sale.
+type Quoted = Option<(u64, u64, &'static [&'static str])>;
+const QUOTED: [(&str, &str, u64, bool, Quoted); 23] = [
+    ("So11", "GKFz", 1_000_000, true, Some((35_323_892_707, 31_791_503_436, &["PumpFunBc"]))),
+    ("So11", "GKFz", 80_000_000, true, Some((2_818_584_701_831, 2_536_726_231_647, &["PumpFunBc"]))),
+    ("So11", "GKFz", 2_000_000_000, true, Some((66_285_714_221_450, 59_657_142_799_305, &["PumpFunBc"]))),
+    ("EPjF", "GKFz", 10_000_000, false, Some((6_064_880_516_058, 5_458_392_464_452, &["OrcaWhirlpool", "PumpFunBc"]))),
+    ("EPjF", "GKFz", 1_000_000_000, false, Some((388_877_699_496_531, 349_989_929_546_877, &["OrcaWhirlpool", "PumpFunBc"]))),
+    ("GKFz", "So11", 5_000_000, true, None),
+    ("GKFz", "So11", 1_000_000_000_000, true, None),
+    ("So11", "3hWp", 1_000_000, true, Some((48_752_720_316, 43_877_448_284, &["PumpSwap"]))),
+    ("So11", "3hWp", 80_000_000, true, Some((3_884_803_398_636, 3_496_323_058_772, &["PumpSwap"]))),
+    ("So11", "3hWp", 2_000_000_000, true, Some((88_604_471_324_690, 79_744_024_192_221, &["PumpSwap"]))),
+    ("EPjF", "3hWp", 10_000_000, false, Some((8_345_835_543_440, 7_511_251_989_096, &["OrcaWhirlpool", "PumpSwap"]))),
+    ("EPjF", "3hWp", 1_000_000_000, false, Some((450_710_026_423_195, 405_639_023_780_875, &["OrcaWhirlpool", "PumpSwap"]))),
+    ("3hWp", "So11", 5_000_000, true, Some((98, 88, &["PumpSwap"]))),
+    ("3hWp", "So11", 1_000_000_000_000, true, Some((19_983_561, 17_985_204, &["PumpSwap"]))),
+    ("So11", "4G5Y", 1_000_000, true, Some((24_024_529_682, 21_622_076_713, &["RaydiumCpmm"]))),
+    ("So11", "4G5Y", 80_000_000, true, Some((1_916_760_806_924, 1_725_084_726_231, &["RaydiumCpmm"]))),
+    ("So11", "4G5Y", 2_000_000_000, true, Some((44_961_649_600_342, 40_465_484_640_307, &["RaydiumCpmm"]))),
+    ("EPjF", "4G5Y", 10_000_000, false, Some((4_123_841_763_784, 3_711_457_587_405, &["OrcaWhirlpool", "RaydiumCpmm"]))),
+    ("EPjF", "4G5Y", 1_000_000_000, false, Some((260_383_962_511_268, 234_345_566_260_141, &["OrcaWhirlpool", "RaydiumCpmm"]))),
+    ("4G5Y", "So11", 5_000_000, true, Some((207, 186, &["RaydiumCpmm"]))),
+    ("4G5Y", "So11", 1_000_000_000_000, true, Some((41_355_856, 37_220_270, &["RaydiumCpmm"]))),
+    ("So11", "EPjF", 1_000_000_000, true, Some((57_869_752, 52_082_776, &["OrcaWhirlpool"]))),
+    ("EPjF", "So11", 100_000_000, true, Some((1_726_633_174, 1_553_969_856, &["OrcaWhirlpool"]))),
+];
+
+#[test]
+fn every_quote_is_the_one_the_app_gave_before() {
+    let book = book();
+    let full = |p: &str| [WSOL, USDC, CURVE_COIN, PUMPSWAP_COIN, CPMM_COIN]
+        .into_iter()
+        .find(|m| m.starts_with(p))
+        .unwrap();
+    for (input, output, amount, only_direct, want) in QUOTED {
+        let ask = Ask {
+            input: mint(full(input)),
+            output: mint(full(output)),
+            amount,
+            mode: Direction::ExactIn,
+            slippage_bps: 1_000,
+            only_direct,
+        };
+        let got = route(&book, &ask);
+        let what = format!("{input} → {output}, {amount}");
+        match want {
+            Some((out, threshold, venues)) => {
+                let r = got.unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                assert_eq!((r.out_amount, r.threshold), (out, threshold), "{what}");
+                let labels: Vec<_> = r.steps.iter().map(|s| s.label).collect();
+                assert_eq!(labels, venues, "{what}");
+            }
+            None => assert!(
+                matches!(got, Err(NoRoute::Refused(_))),
+                "{what}: {got:?}"
+            ),
+        }
+    }
 }
