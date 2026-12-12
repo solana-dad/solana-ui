@@ -32,7 +32,7 @@
 //! signs. Whether the price is fair is the venue's oracle's: the keeper
 //! fills at it, within the bound the order sets.
 
-use dad_signals::pubkeys::{TOKEN, TOKEN_2022};
+use dad_token::address::{TOKEN_2022_PROGRAM as TOKEN_2022, TOKEN_PROGRAM as TOKEN};
 use serde::Serialize;
 use solana_address::Address;
 
@@ -299,7 +299,7 @@ fn own_ata(owner: &[u8; 32], mint: &[u8; 32], account: &[u8; 32]) -> bool {
     let (o, m) = (Address::from(*owner), Address::from(*mint));
     [TOKEN, TOKEN_2022]
         .iter()
-        .any(|tp| dad_swapbuild::pda::ata(&o, tp, &m).to_bytes() == *account)
+        .any(|tp| crate::venues::ata(&o, tp, &m) == Some(*account))
 }
 
 /// USD with 20 decimals as USD with 6.

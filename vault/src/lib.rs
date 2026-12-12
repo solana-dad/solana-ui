@@ -40,6 +40,10 @@ pub mod perp;
 pub mod send;
 pub mod sign;
 pub mod store;
+pub mod venues;
+
+#[cfg(test)]
+mod testing;
 
 pub use device::{Device, Review, Secret, Settings, Signed, View};
 pub use error::VaultError;

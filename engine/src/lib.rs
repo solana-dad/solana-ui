@@ -3,13 +3,15 @@
 //!
 //! The server streams what changes (`poolSubscribe`, `hubSubscribe`) and
 //! serves the snapshots they follow (`getMarket`'s `pools` and `hub`
-//! sections); everything else happens here, with the crates the solana.dad server uses for
-//! `getQuote` and `buildSwap`:
+//! sections); everything else happens here, with the router's crates
+//! (`solana-dad/router`): the venues' modules, the route search and the
+//! assembler, the ones the router serves with:
 //!
-//! - [`book`]: the pools, accounts and hub window held, applied by the pool
-//!   map's rules;
-//! - [`route`]: `getQuote`'s routing on the book (`dad_quote`'s arithmetic);
-//! - [`build`]: `buildSwap`'s steps on the book (`dad_swapbuild`);
+//! - [`book`]: the pools, accounts and hub window held, and the router's
+//!   market opened on them;
+//! - [`hub`]: the reader of the hub window;
+//! - [`route`]: the router's search on the book;
+//! - [`build`]: the router's assembler on the route;
 //! - [`engine`]: the runtime that keeps the book and sends the swaps, signed
 //!   on the device (`dad_vault::Device`), which never hands a key out;
 //! - [`wallets`]: the wallets' balances, streamed on the same socket;
@@ -37,6 +39,7 @@ pub mod build;
 pub mod catchup;
 pub mod connection;
 pub mod engine;
+pub mod hub;
 pub mod meta;
 pub mod perp;
 pub mod plan;
@@ -47,10 +50,12 @@ pub mod transfer;
 pub mod wallets;
 
 pub use connection::Connection;
-pub use dad_quote::Direction;
-pub use dad_swapbuild::Address;
+pub use dad_venue::Address;
+pub use route::Direction;
 pub use catchup::{CatchUp, Missed, Since};
+pub use dad_token;
 pub use dad_vault;
+pub use dad_wire;
 pub use engine::{settings_path, Config, Endpoint, Engine, Link, MarketSync, Progress, Status, FREE_NO_TAPE};
 pub use perp::{PerpAsk, PerpOp, PerpSide, PerpWatch, Placed, Trigger};
 pub use plan::{Access, Lane, PlanView};
@@ -59,9 +64,11 @@ pub use route::{Ask, NoRoute, Route, Step};
 pub use transfer::SendAsk;
 
 /// wSOL: the SOL side of every route.
-pub const WSOL: Address = dad_signals::pubkeys::WSOL_MINT;
-pub const USDC: Address = dad_signals::pubkeys::USDC;
-pub const USDT: Address = dad_signals::pubkeys::USDT;
+pub const WSOL: Address = dad_token::address::WRAPPED_SOL_MINT;
+/// Circle's USD Coin.
+pub const USDC: Address = Address::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+/// Tether's USD.
+pub const USDT: Address = Address::from_str_const("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY5NcrA6fbHBpqUr");
 
 /// Where a swap is, as [`Engine::swap`] reports it: `borrow()` reads it
 /// without waiting.

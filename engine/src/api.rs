@@ -696,7 +696,7 @@ impl Http {
         for mint in mints.iter().filter(|m| **m != crate::WSOL) {
             for program in TOKEN_PROGRAMS {
                 let Ok(program) = program.parse::<crate::Address>() else { continue };
-                keys.push(dad_swapbuild::pda::ata(&user, &program, mint).to_string());
+                keys.extend(dad_token::pda::ata(&user, &program, mint).map(|a| a.to_string()));
             }
         }
         let mut out = Vec::new();

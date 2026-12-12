@@ -69,7 +69,7 @@ fn main() {
             Err(e) => {
                 println!("{link}\n  no route: {}", e.label());
                 for r in e.refusals().iter().take(4) {
-                    println!("    {} {}: {}", r.label, r.pool, r.refusal.detail());
+                    println!("    {} {}: {}", r.label, r.pool, r.refusal);
                 }
             }
         }

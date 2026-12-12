@@ -8,17 +8,24 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The pool frames, the hub frame and the reader that applies it: the shapes
-# of the streams, as the solana.dad server reads them.
-dad-pool-types.workspace = true
-# Each venue's arithmetic on the state held here.
-dad-quote.workspace = true
-# Direct and two-hop search shared with the solana.dad server.
-dad-route.workspace = true
-# wSOL, USDC, USDT: the middle mints of a two-step route.
-dad-signals.workspace = true
-# The swap program's instruction around one to three legs, unsigned.
-dad-swapbuild.workspace = true
+# The pool frames of the solana.dad streams.
+dad-frame.workspace = true
+# The venues' contract: a pool opened from its accounts, quoted and built on.
+dad-venue.workspace = true
+# The venues' modules the engine trades on (`dad_vault::venues`) and the one
+# whose frames it opens pools from.
+dad-venue-pumpfun.workspace = true
+dad-venue-pumpswap.workspace = true
+# The route search, on a market of the pools held here.
+dad-search.workspace = true
+# The route as one unsigned transaction through the `swap` program.
+dad-assembler.workspace = true
+# The transaction around it, the wires, the budgets.
+dad-tx.workspace = true
+# Token programs, mints, associated accounts.
+dad-token.workspace = true
+# The `swap` program's deploy: its program id and config.
+dad-wire.workspace = true
 # The signing device: the swaps go there unsigned and come back signed, once
 # the trader approves what the device reads in them.
 dad-vault.workspace = true
@@ -38,5 +45,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
+# The tests sign what the engine builds, as the device does.
+ed25519-dalek = "2"
+zeroize = "1"
 # Paused time, for the waits the plan's refusals say.
 tokio = { version = "1", features = ["test-util"] }

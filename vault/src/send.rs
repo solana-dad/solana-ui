@@ -32,7 +32,10 @@
 //! or an address off the curve that only a program signs for. The amounts are
 //! the instructions' own, checked against the mint's decimals on chain.
 
-use dad_signals::pubkeys::{ATA_PROGRAM, COMPUTE_BUDGET, SYSTEM, TOKEN, TOKEN_2022};
+use dad_token::address::{
+    ASSOCIATED_TOKEN_PROGRAM as ATA_PROGRAM, COMPUTE_BUDGET_PROGRAM as COMPUTE_BUDGET,
+    SYSTEM_PROGRAM as SYSTEM, TOKEN_2022_PROGRAM as TOKEN_2022, TOKEN_PROGRAM as TOKEN,
+};
 use ed25519_dalek::SigningKey;
 use serde::Serialize;
 use solana_address::Address;
@@ -352,12 +355,12 @@ fn judge(payer: &[u8; 32], tx: &Wire<'_>, policy: &Policy) -> Result<Outgoing, V
                     b58(&c.owner)
                 )));
             }
-            let derived = dad_swapbuild::pda::ata(
+            let derived = crate::venues::ata(
                 &Address::from(c.owner),
                 &Address::from(program),
                 &Address::from(mint),
             );
-            if derived.to_bytes() != dest {
+            if derived != Some(dest) {
                 return Err(refuse(format!(
                     "{} is not the associated token account of {}",
                     b58(&dest),
@@ -409,11 +412,10 @@ fn judge(payer: &[u8; 32], tx: &Wire<'_>, policy: &Policy) -> Result<Outgoing, V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dad_swapbuild::ix::tx::{
-        close_account_ix, create_ata_idempotent_ix, r, rs, system_transfer_ix, unsigned_v0_wire, w,
+    use crate::testing::{
+        close_account_ix, create_ata_idempotent_ix, r, rs, system_transfer_ix, unsigned_v0_wire, v0_budget, w,
     };
-    use dad_swapbuild::native::v0_budget;
-    use dad_swapbuild::{Hash, Instruction};
+    use dad_tx::Instruction;
     use ed25519_dalek::{Signature, Verifier};
     use solana_instruction::AccountMeta;
 
@@ -429,7 +431,7 @@ mod tests {
     fn wire(payer: &Address, ixs: Vec<Instruction>) -> Vec<u8> {
         let mut all = v0_budget(60_000, 1_000);
         all.extend(ixs);
-        unsigned_v0_wire(payer, &all, Hash::new_from_array([7; 32])).unwrap()
+        unsigned_v0_wire(payer, &all, [7; 32]).unwrap()
     }
 
     fn read(payer: &Address, ixs: Vec<Instruction>) -> Result<Outgoing, VaultError> {
@@ -452,7 +454,7 @@ mod tests {
     }
 
     fn ata(owner: &Address) -> Address {
-        dad_swapbuild::pda::ata(owner, &TOKEN, &MINT)
+        dad_token::pda::ata(owner, &TOKEN, &MINT).unwrap()
     }
 
     #[test]
@@ -554,7 +556,7 @@ mod tests {
         // Over the fee cap.
         let mut all = v0_budget(1_400_000, 1_000_000_000);
         all.push(system_transfer_ix(&me, &STRANGER, 1));
-        let bytes = unsigned_v0_wire(&me, &all, Hash::new_from_array([7; 32])).unwrap();
+        let bytes = unsigned_v0_wire(&me, &all, [7; 32]).unwrap();
         assert!(matches!(inspect(&me.to_bytes(), &bytes, &Policy::default()), Err(VaultError::Refused(_))));
         // Someone else's transaction.
         let bytes = wire(&STRANGER, vec![system_transfer_ix(&STRANGER, &me, 1)]);

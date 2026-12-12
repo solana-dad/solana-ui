@@ -6,10 +6,21 @@
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
-use dad_signals::pubkeys::{METAPLEX, TOKEN, TOKEN_2022};
-use dad_swapbuild::Address;
+use dad_token::address::{TOKEN_2022_PROGRAM as TOKEN_2022, TOKEN_PROGRAM as TOKEN};
+use dad_venue::Address;
 use serde::Deserialize;
 use tokio::sync::Semaphore;
+
+/// Metaplex's Token Metadata program: where a coin's name, symbol and links
+/// are kept.
+pub const METAPLEX: Address = Address::from_str_const("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
+
+/// The Metaplex metadata account of `mint`: `["metadata", program, mint]`.
+pub fn metadata_address(mint: &Address) -> Address {
+    dad_token::pda::find(&[b"metadata", METAPLEX.as_ref(), mint.as_ref()], &METAPLEX)
+        .map(|(a, _)| a)
+        .unwrap_or_default()
+}
 
 /// The side of the picture, in pixels: twice the largest card face.
 pub const FACE: u32 = 128;

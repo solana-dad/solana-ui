@@ -12,10 +12,10 @@
 //! - **fetcher**: `getMarket`'s `pools` section per market (again after
 //!   `retryAfterMs` while it is not `settled`) and the full `hub` snapshot,
 //!   over which the hub frames that waited are applied.
-//! - **accounts**: what no client stream carries, by `getMultipleAccounts`:
-//!   the `swap` config, venue configs and Token-2022 mints every 30 s.
-//!   DAMM v2 accounts follow `accountSubscribe` on the same socket; one
-//!   bootstrap read fills in what was written before the subscription.
+//! - **accounts**: the pools' accounts, by `getMultipleAccounts`: those the
+//!   router's modules read that the book does not hold, then every 30 s, and
+//!   those of a pool a frame or a snapshot moved, at once; the `swap`
+//!   program's config and the length of its program data.
 //! - **swaps**: route again on the book at the click, one swap per wallet
 //!   that trades, all built on one blockhash; hand the bytes to the signing
 //!   device ([`dad_vault::Device`]), which shows the trader what they do in
@@ -37,21 +37,19 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use dad_pool_types::{Frame, Frames, Kind};
-use dad_swapbuild::native::{Priority, PriorityFee, PriorityFeeSource};
-use dad_swapbuild::swap::SwapDeploy;
-use dad_swapbuild::Address;
+use dad_frame::{Frame, Frames, Kind};
+use dad_venue::Address;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, watch, Notify};
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::connection::Connection;
 use crate::api::{Answer, TapeEvent};
-use crate::book::{Book, HUB_MINTS};
-use crate::build::{ata_hints, build, gather, BuildAsk, Gather};
+use crate::book::{Book, Touched, HUB_MINTS};
+use crate::build::{ata_hints, build, gather, trader_reads, BuildAsk, Gather};
 use crate::catchup::{self, CatchUp, Missed, Since};
 use crate::perp::{PerpAsk, PerpWatch, Placed};
 use crate::plan::{Plan, PlanView, RECHECK};
@@ -243,7 +241,6 @@ struct Shared {
     watching: Mutex<Vec<Address>>,
     /// What the socket holds: those markets and their middles ([`rewatch`]).
     watch_tx: watch::Sender<Vec<Address>>,
-    damm_changed: Notify,
 }
 
 /// A wallet's swap, and where it is told.
@@ -300,7 +297,6 @@ impl Engine {
             balances: Balances::default(),
             watching: Mutex::default(),
             watch_tx,
-            damm_changed: Notify::new(),
         });
         let (wallets_tx, wallets_rx) = watch::channel(Vec::<Address>::new());
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -581,8 +577,6 @@ enum Fetch {
 enum Want {
     /// Fetched now, then every [`WARM_EVERY`].
     Warm(Vec<Address>),
-    /// Catch up a DAMM v2 account after the subscription has started.
-    Seed(Address),
     /// Read now, once: what the free endpoint cannot stream.
     Now(Vec<Address>),
 }
@@ -602,7 +596,10 @@ async fn run(
     let http = shared.http.clone();
     let (fetch_tx, fetch_rx) = mpsc::unbounded_channel::<Fetch>();
     let (want_tx, want_rx) = mpsc::unbounded_channel::<Want>();
-    let _ = want_tx.send(Want::Warm(vec![SwapDeploy::DADMM.config]));
+    let _ = want_tx.send(Want::Warm(vec![
+        Address::new_from_array(dad_wire::consts::CONFIG_PDA),
+        dad_token::address::RENT_SYSVAR,
+    ]));
     tokio::spawn(fetcher(
         Arc::clone(&shared),
         http.clone(),
@@ -736,7 +733,6 @@ enum Sub {
     Tape(Tape),
     /// A wallet's lamports (`accountSubscribe`).
     Lamports(Address),
-    DammV2(Address),
     /// A wallet's accounts of a token program (`programSubscribe`), by its
     /// index in [`TOKEN_PROGRAMS`].
     Tokens(Address, usize),
@@ -795,7 +791,7 @@ async fn socket(
                 s.ping_ms = None;
             }
             tokio::select! {
-                _ = polled(&shared, &mut watch_rx, &tape_rx, &fetch_tx, &want_tx) => {}
+                _ = polled(&shared, &mut watch_rx, &tape_rx, &fetch_tx) => {}
                 _ = relinked(&mut endpoint_rx, &endpoint) => {}
             }
             backoff = Duration::from_millis(500);
@@ -833,8 +829,9 @@ async fn socket(
         };
         {
             let mut book = shared.book.write().unwrap();
-            book.forget_states();
+            let t = book.forget_states();
             book.hub_relink();
+            wants(&want_tx, t);
         }
         {
             let mut s = shared.status.lock().unwrap();
@@ -874,8 +871,8 @@ const POLL_MARKET: Duration = Duration::from_secs(3);
 const POLL_HUB: Duration = Duration::from_secs(30);
 
 /// Free solana.dad: no socket. The watched markets' snapshots every
-/// [`POLL_MARKET`] each, the hub's every [`POLL_HUB`], the DAMM v2 pools'
-/// accounts with the markets; every tape refused ([`FREE_NO_TAPE`]), so a
+/// [`POLL_MARKET`] each (a pool the snapshot moved has its accounts read
+/// again), the hub's every [`POLL_HUB`]; every tape refused ([`FREE_NO_TAPE`]), so a
 /// swap is followed by its status; the balances asked by the pages. Never
 /// returns: the caller ends it when the endpoint changes.
 async fn polled(
@@ -883,7 +880,6 @@ async fn polled(
     watch_rx: &mut watch::Receiver<Vec<Address>>,
     tape_rx: &watch::Receiver<Vec<Tape>>,
     fetch_tx: &mpsc::UnboundedSender<Fetch>,
-    want_tx: &mpsc::UnboundedSender<Want>,
 ) {
     shared.balances.set_streamed(false);
     shared.book.write().unwrap().hub_relink();
@@ -910,10 +906,6 @@ async fn polled(
             }
             asked.insert(m, Instant::now());
             let _ = fetch_tx.send(Fetch::Market(m));
-            let damm: Vec<Address> = shared.book.read().unwrap().damm_pools(&[m]).into_iter().collect();
-            if !damm.is_empty() {
-                let _ = want_tx.send(Want::Now(damm));
-            }
         }
         // A copy: the log's lock is taken inside the watch's by `sweep`.
         let tapes = tape_rx.borrow().clone();
@@ -947,10 +939,6 @@ where
     let mut taped: HashMap<Tape, u64> = HashMap::new();
     // The wallets' subscriptions held: `Sub::of_wallet` -> subscription id.
     let mut streams: HashMap<Sub, u64> = HashMap::new();
-    let mut damm = HashMap::<Address, u64>::new();
-    let mut damm_refused = HashSet::new();
-    let mut wanted_damm = HashSet::new();
-    let mut damm_dirty = true;
 
     macro_rules! send {
         ($method:expr, $params:expr) => {{
@@ -993,27 +981,6 @@ where
     let mut ping = tokio::time::interval(Duration::from_secs(5));
     let mut pinged: Option<Instant> = None;
     loop {
-        if std::mem::take(&mut damm_dirty) {
-            wanted_damm = shared.book.read().unwrap().damm_pools(&watch_rx.borrow());
-            damm_refused.retain(|p| wanted_damm.contains(p));
-            let stale: Vec<_> = damm.keys().filter(|p| !wanted_damm.contains(p)).copied().collect();
-            for p in stale {
-                let sub = damm.remove(&p).unwrap();
-                subs.remove(&sub);
-                send!("accountUnsubscribe", json!([sub]));
-            }
-            for p in &wanted_damm {
-                if damm.contains_key(p) || damm_refused.contains(p)
-                    || asked.values().any(|s| *s == Sub::DammV2(*p)) {
-                    continue;
-                }
-                shared.book.write().unwrap().forget_account(p);
-                let id = send!("accountSubscribe", json!([p.to_string(), {
-                    "encoding": "base64", "commitment": "processed"
-                }]));
-                asked.insert(id, Sub::DammV2(*p));
-            }
-        }
         tokio::select! {
             msg = stream.next() => {
                 let text = match msg {
@@ -1049,10 +1016,6 @@ where
                                 set_sync(shared, m, MarketSync::Failed(e.to_string()));
                             }
                             Sub::Hub => set_error(shared, format!("subscribe: {e}")),
-                            Sub::DammV2(p) => {
-                                damm_refused.insert(p);
-                                set_error(shared, format!("DAMM v2 account stream: {e}"));
-                            }
                             // The pages ask the balances again, as they did
                             // before the streams.
                             Sub::Lamports(_) | Sub::Tokens(..) => {
@@ -1065,14 +1028,6 @@ where
                     let Some(sub) = v.result.and_then(|r| serde_json::from_str::<u64>(r.get()).ok()) else { continue };
                     match &what {
                         Sub::Hub => { let _ = fetch_tx.send(Fetch::Hub); }
-                        Sub::DammV2(p) => {
-                            if !wanted_damm.contains(p) {
-                                send!("accountUnsubscribe", json!([sub]));
-                                continue;
-                            }
-                            damm.insert(*p, sub);
-                            let _ = want_tx.send(Want::Seed(*p));
-                        }
                         Sub::Pools(m) => {
                             held.insert(*m, sub);
                             let _ = fetch_tx.send(Fetch::Market(*m));
@@ -1120,30 +1075,23 @@ where
                     "poolNotification" => {
                         let Ok(frames) = serde_json::from_str::<Frames>(result) else { continue };
                         pool_frames(shared, frames, sub, fetch_tx, want_tx, &held);
-                        damm_dirty = true;
                     }
                     "hubNotification" => {
                         let Ok(f) = serde_json::from_str(result) else { continue };
-                        let failed = shared.book.write().unwrap().hub_frame(f);
-                        if let Err(e) = failed {
-                            set_error(shared, format!("hub: {e}"));
-                            let _ = fetch_tx.send(Fetch::Hub);
+                        let applied = shared.book.write().unwrap().hub_frame(f);
+                        match applied {
+                            Ok(t) => wants(want_tx, t),
+                            Err(e) => {
+                                set_error(shared, format!("hub: {e}"));
+                                let _ = fetch_tx.send(Fetch::Hub);
+                            }
                         }
                     }
                     "accountNotification" => {
-                        match sub {
-                            Some(Sub::DammV2(p)) => {
-                                if let Some(a) = crate::rpc::account_notification(result) {
-                                    shared.book.write().unwrap().set_account(p, a);
-                                }
-                            }
-                            Some(Sub::Lamports(w)) => {
-                                let r = serde_json::from_str::<Value>(result).ok();
-                                let Some(l) = r.as_ref().and_then(wallets::notified_lamports) else { continue };
-                                lamports_now(shared, &w.to_string(), l);
-                            }
-                            _ => {}
-                        }
+                        let Some(Sub::Lamports(w)) = sub else { continue };
+                        let r = serde_json::from_str::<Value>(result).ok();
+                        let Some(l) = r.as_ref().and_then(wallets::notified_lamports) else { continue };
+                        lamports_now(shared, &w.to_string(), l);
                     }
                     "programNotification" => {
                         let Some(Sub::Tokens(w, _)) = sub else { continue };
@@ -1163,10 +1111,6 @@ where
                         }
                         // A hole in a balance's stream: fetched again.
                         Some(s @ (Sub::Lamports(_) | Sub::Tokens(..))) => refresh_balance(shared, &s),
-                        Some(Sub::DammV2(p)) => {
-                            shared.book.write().unwrap().forget_account(&p);
-                            let _ = want_tx.send(Want::Seed(p));
-                        }
                         Some(Sub::Tape(_)) | None => {}
                     },
                     _ => {}
@@ -1196,9 +1140,7 @@ where
                     asked.insert(id, Sub::Tape(t));
                 }
             }
-            _ = shared.damm_changed.notified() => damm_dirty = true,
             changed = watch_rx.changed() => {
-                damm_dirty = true;
                 if changed.is_err() {
                     return "the engine stopped".into();
                 }
@@ -1324,22 +1266,20 @@ fn pool_frames(
     want_tx: &mpsc::UnboundedSender<Want>,
     held: &HashMap<Address, u64>,
 ) {
-    let mut wanted = Vec::new();
     let mut refetch = false;
+    let mut pools = Vec::new();
     {
         let mut book = shared.book.write().unwrap();
         for f in frames.frames {
             match f {
-                Frame::Pool(p) => {
-                    let t = book.apply_frame(&p);
-                    wanted.extend(t.wanted);
-                }
+                Frame::Pool(p) => pools.push(*p),
                 Frame::Control(c) => match c.kind {
                     Kind::Hello => book.origin = c.origin,
                     Kind::Gap => refetch = true,
                     Kind::Dead => {
                         if let Some(slot) = c.slot {
-                            book.dead(slot);
+                            let t = book.dead(slot);
+                            wants(want_tx, t);
                             refetch = true;
                         }
                     }
@@ -1347,9 +1287,8 @@ fn pool_frames(
                 },
             }
         }
-    }
-    if !wanted.is_empty() {
-        let _ = want_tx.send(Want::Warm(wanted));
+        let t = book.apply_frames(&pools);
+        wants(want_tx, t);
     }
     if refetch {
         match sub {
@@ -1362,6 +1301,17 @@ fn pool_frames(
                 }
             }
         }
+    }
+}
+
+/// What the book asks to read: the accounts it does not hold, kept fresh,
+/// and those a frame made stale, now.
+fn wants(want_tx: &mpsc::UnboundedSender<Want>, t: Touched) {
+    if !t.wanted.is_empty() {
+        let _ = want_tx.send(Want::Warm(t.wanted));
+    }
+    if !t.stale.is_empty() {
+        let _ = want_tx.send(Want::Now(t.stale));
     }
 }
 
@@ -1391,7 +1341,7 @@ async fn fetcher(
         tokio::spawn(async move {
             match f {
                 Fetch::Market(m) => market(&shared, &http, m, &fetch_tx, &want_tx, &tries).await,
-                Fetch::Hub => hub(&shared, &http, &fetch_tx).await,
+                Fetch::Hub => hub(&shared, &http, &fetch_tx, &want_tx).await,
             }
         });
     }
@@ -1417,16 +1367,15 @@ async fn market(
         set_sync(shared, m, MarketSync::Failed("no pools section".into()));
         return;
     };
-    let (wanted, other_region) = {
+    let (touched, other_region) = {
         let mut book = shared.book.write().unwrap();
         if let Some(sym) = page.token.and_then(|t| t.deploy).map(|d| d.symbol) {
             book.set_symbol(m, sym);
         }
         let t = book.apply_snapshot(&m, &pools);
         let other = book.origin.as_deref().is_some_and(|o| o != pools.origin);
-        (t.wanted, other)
+        (t, other)
     };
-    shared.damm_changed.notify_one();
     rewatch(shared);
     if other_region {
         // The stream and the snapshot of two regions: the snapshot may miss
@@ -1436,9 +1385,7 @@ async fn market(
             format!("snapshot from {}, stream from another region", pools.origin),
         );
     }
-    if !wanted.is_empty() {
-        let _ = want_tx.send(Want::Warm(wanted));
-    }
+    wants(want_tx, touched);
     if pools.settled {
         tries.lock().unwrap().remove(&m);
         set_sync(shared, m, MarketSync::Settled);
@@ -1462,7 +1409,12 @@ async fn market(
     }
 }
 
-async fn hub(shared: &Shared, http: &Http, fetch_tx: &mpsc::UnboundedSender<Fetch>) {
+async fn hub(
+    shared: &Shared,
+    http: &Http,
+    fetch_tx: &mpsc::UnboundedSender<Fetch>,
+    want_tx: &mpsc::UnboundedSender<Want>,
+) {
     let retry = |ms: u64| {
         let tx = fetch_tx.clone();
         tokio::spawn(async move {
@@ -1472,9 +1424,13 @@ async fn hub(shared: &Shared, http: &Http, fetch_tx: &mpsc::UnboundedSender<Fetc
     };
     match http.hub().await {
         Ok(s) if s.ready => {
-            if let Err(e) = shared.book.write().unwrap().hub_snapshot(&s) {
-                set_error(shared, format!("hub snapshot: {e}"));
-                retry(1_000);
+            let applied = shared.book.write().unwrap().hub_snapshot(&s);
+            match applied {
+                Ok(t) => wants(want_tx, t),
+                Err(e) => {
+                    set_error(shared, format!("hub snapshot: {e}"));
+                    retry(1_000);
+                }
             }
         }
         Ok(s) => retry(s.retry_after_ms.unwrap_or(1_000).clamp(250, 5_000)),
@@ -1492,9 +1448,11 @@ async fn hub(shared: &Shared, http: &Http, fetch_tx: &mpsc::UnboundedSender<Fetc
 async fn accounts(shared: Arc<Shared>, http: Http, mut want_rx: mpsc::UnboundedReceiver<Want>) {
     let mut warm: HashSet<Address> = HashSet::new();
     let mut due: HashSet<Address> = HashSet::new();
-    let mut seeds: HashSet<Address> = HashSet::new();
     let mut last_warm = Instant::now();
     let mut tick = tokio::time::interval(ACCOUNT_BATCH);
+    let program_data = Address::new_from_array(dad_wire::consts::PROGRAM_DATA);
+    let mut program_bytes: Option<u32> = None;
+    let mut program_read: Option<Instant> = None;
     loop {
         tokio::select! {
             w = want_rx.recv() => match w {
@@ -1506,26 +1464,38 @@ async fn accounts(shared: Arc<Shared>, http: Http, mut want_rx: mpsc::UnboundedR
                         }
                     }
                 }
-                Some(Want::Seed(k)) => { seeds.insert(k); due.insert(k); }
                 Some(Want::Now(keys)) => due.extend(keys),
             },
             _ = tick.tick() => {
+                if program_read.is_none_or(|at| at.elapsed() >= WARM_EVERY) {
+                    program_read = Some(Instant::now());
+                    match http.account_len(&program_data).await {
+                        Ok(Some(n)) => program_bytes = u32::try_from(n).ok(),
+                        Ok(None) => program_bytes = None,
+                        Err(e) => {
+                            set_error(&shared, e);
+                            program_read = None;
+                        }
+                    }
+                }
                 if last_warm.elapsed() >= WARM_EVERY {
                     last_warm = Instant::now();
                     due.extend(warm.iter().copied());
                 }
                 if due.is_empty() {
+                    let mut book = shared.book.write().unwrap();
+                    book.read_deploy(program_bytes);
                     continue;
                 }
                 let keys: Vec<Address> = due.drain().collect();
                 match http.accounts(&keys).await {
                     Ok(got) => {
                         let mut book = shared.book.write().unwrap();
-                        for (k, a) in got {
-                            if seeds.remove(&k) {
-                                book.seed_account(k, a);
-                            } else {
-                                book.set_account(k, a);
+                        let t = book.set_accounts(got);
+                        book.read_deploy(program_bytes);
+                        for k in t.wanted {
+                            if warm.insert(k) {
+                                due.insert(k);
                             }
                         }
                     }
@@ -1604,30 +1574,39 @@ async fn swap(shared: Arc<Shared>, http: Http, legs: Vec<Leg>) {
             None => Vec::new(),
         });
     }
+    // The wallets' own accounts the legs read (a venue's volume account of
+    // the trader), read before the build.
+    let reads: Vec<Vec<Address>> = {
+        let book = shared.book.read().unwrap();
+        legs.iter()
+            .map(|(user, ask, _)| route(&book, ask).map(|r| trader_reads(&book, &r, user)).unwrap_or_default())
+            .collect()
+    };
+    let mut trader_accounts = Vec::with_capacity(legs.len());
+    for keys in &reads {
+        trader_accounts.push(if keys.is_empty() { Vec::new() } else { http.accounts(keys).await.unwrap_or_default() });
+    }
     // Every swap routed and built on the same book and the same blockhash.
-    let built: Vec<Result<dad_swapbuild::native::Built, String>> = {
+    let built: Vec<Result<crate::build::Built, String>> = {
         let book = shared.book.read().unwrap();
         legs.iter()
             .zip(&inventories)
-            .map(|((user, ask, _), accounts)| {
+            .zip(trader_accounts)
+            .map(|(((user, ask, _), accounts), trader_accounts)| {
                 let r = route(&book, ask).map_err(|e| format!("no route: {}", e.label()))?;
                 let mints = std::iter::once(ask.input).chain(r.steps.iter().map(|s| s.output));
                 let a = BuildAsk {
                     user: *user,
-                    user_accounts: ata_hints(user, mints, accounts),
-                    priority: Some(Priority {
-                        fee: PriorityFee::Lamports(priority_lamports),
-                        source: PriorityFeeSource::Client,
-                        max_lamports: None,
-                    }),
-                    tx_version: None,
+                    known: ata_hints(user, mints, accounts),
+                    trader_accounts,
+                    priority_lamports,
+                    version: None,
                     blockhash: blockhash.clone(),
-                    rent_lamports_per_byte: dad_swapbuild::tx::RENT_LAMPORTS_PER_BYTE,
                 };
                 let b = build(&book, &r, &a).map_err(|e| e.to_string())?;
                 let need = match ask.mode {
-                    dad_swapbuild::Direction::ExactIn => ask.amount,
-                    dad_swapbuild::Direction::ExactOut => u64::MAX,
+                    crate::Direction::ExactIn => ask.amount,
+                    crate::Direction::ExactOut => u64::MAX,
                 };
                 let gathered = (ask.input != crate::WSOL)
                     .then(|| Gather::of(user, &ask.input, accounts, need)).flatten();
@@ -1638,19 +1617,13 @@ async fn swap(shared: Arc<Shared>, http: Http, legs: Vec<Leg>) {
             })
             .collect()
     };
-    let b64 = base64::engine::general_purpose::STANDARD;
     // The swaps that built: their wallet, bytes, last block, and watch.
     let mut ready = Vec::with_capacity(legs.len());
     for ((user, _, tx), b) in legs.into_iter().zip(built) {
-        let unsigned = b.and_then(|b| {
-            b64.decode(&b.transaction)
-                .map(|w| (w, b.last_valid_block_height))
-                .map_err(|_| "the build is not base64".to_string())
-        });
-        match unsigned {
-            Ok((wire, last_valid)) => {
+        match b {
+            Ok(b) => {
                 let _ = tx.send(Progress::Review);
-                ready.push((user.to_string(), wire, last_valid, tx));
+                ready.push((user.to_string(), b.wire, b.last_valid_block_height, tx));
             }
             Err(e) => {
                 let _ = tx.send(fail(None, e));
