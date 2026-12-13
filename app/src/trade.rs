@@ -1074,7 +1074,7 @@ impl Desk {
             .border_1()
             .border_color(p.border_strong)
             .bg(p.overlay)
-            .shadow(menu_shadow(&p))
+            .shadow(menu_shadow(p))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(move |_, _, cx| {
