@@ -107,7 +107,17 @@ Checks:
 
 ```sh
 cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+python3 checks/cleanup.py
 ```
+
+`checks/cleanup.py` is the cleanup pass: it reports public items nothing
+uses, code repeated in two places, notes to self and code left in comments,
+dependencies never used, and clippy's lints of slow paths, unstable logic and
+pointless code (`checks/cleanup-lints.txt`). `--repeat 3 --crates <a,b>`
+runs those crates' tests three times and names a test that fails in some
+runs only. A change adds no finding; one kept on purpose goes into
+`checks/cleanup-accepted.txt` with its reason.
 
 The engine's examples print what the app does without a window, against the
 connection in `desktop.json` (free when it has no key):

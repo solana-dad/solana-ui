@@ -1,0 +1,6 @@
+# Findings of checks/cleanup.py kept on purpose, each with its reason.
+# Line numbers are left out: a finding is its kind, files and words.
+
+dupe chart/src/drawings/tools/fib_retracement.rs = chart/src/drawings/tools/lines.rs (10 lines)  # each tool's definition spelled out whole, as a new tool copies one
+dupe chart/src/drawings/tools/fib_retracement.rs = chart/src/drawings/tools/rectangle.rs (10 lines)  # each tool's definition spelled out whole, as a new tool copies one
+lint chart/src/studies/study_store.rs clippy::branches_sharing_code: all match arms end with the same expression  # each study's arm says what it gives back after its own early returns

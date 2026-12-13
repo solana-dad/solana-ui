@@ -1,0 +1,55 @@
+# The lints `checks/cleanup.py lints` adds to clippy's defaults: each finds
+# a slow path, logic that can break at run time, or code that does nothing.
+# `cargo clippy -- -D warnings` does not hold them: the cleanup pass reports
+# them, and what is kept on purpose goes in checks/cleanup-accepted.txt.
+
+# Slow paths: copies, allocations and work done for nothing.
+clippy::redundant_clone
+clippy::inefficient_to_string
+clippy::implicit_clone
+clippy::set_contains_or_insert
+clippy::naive_bytecount
+clippy::assigning_clones
+clippy::mutex_integer
+clippy::linkedlist
+clippy::cloned_instead_of_copied
+clippy::unnecessary_join
+clippy::string_lit_as_bytes
+
+# Logic that can break: a lock held over the work after it, an order that
+# changes from run to run, a bug's shape.
+clippy::significant_drop_in_scrutinee
+clippy::debug_assert_with_mut_call
+clippy::fallible_impl_from
+clippy::await_holding_refcell_ref
+clippy::non_send_fields_in_send_ty
+clippy::read_zero_byte_vec
+clippy::path_buf_push_overwrite
+clippy::let_underscore_future
+clippy::same_functions_in_if_condition
+
+# Code that does nothing, or the same thing twice.
+clippy::unused_async
+clippy::branches_sharing_code
+clippy::collection_is_never_read
+clippy::unnecessary_struct_initialization
+clippy::trait_duplication_in_bounds
+clippy::type_repetition_in_bounds
+clippy::unused_result_ok
+clippy::unused_rounding
+clippy::mut_mut
+unused_qualifications
+unused_lifetimes
+unused_macro_rules
+redundant_lifetimes
+
+# Tried on the first pass and left out, for what they flagged here:
+#   clippy::match_same_arms: arms kept apart to name each case
+#   clippy::useless_let_if_seq: style only
+#   clippy::iter_on_single_items: style only, in tests
+#   clippy::iter_on_empty_collections: style only
+#   clippy::needless_collect: flags the handles of threads spawned before they are joined, and sets that dedup: following it serialises or changes the code
+#   clippy::iter_with_drain: `drain(..)` keeps a reused buffer's capacity, on purpose
+#   clippy::needless_pass_by_ref_mut: flags `&mut` held for exclusive access
+#   clippy::iter_over_hash_type: flags loops whose order does not matter (resets, resubscriptions)
+#   clippy::rc_buffer: flags shared lists that are replaced whole, never grown
