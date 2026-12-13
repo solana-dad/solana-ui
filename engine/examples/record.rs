@@ -70,9 +70,9 @@ async fn main() -> Result<(), String> {
         wanted.extend(book.hub_snapshot(&typed).map_err(|e| e.to_string())?.wanted);
         hub = h;
     }
-    let config = Address::new_from_array(dad_desktop_engine::dad_wire::consts::CONFIG_PDA);
+    let config = Address::new_from_array(dad_wire::consts::CONFIG_PDA);
     wanted.extend(book.settle().wanted);
-    wanted.extend([config, dad_desktop_engine::dad_token::address::RENT_SYSVAR]);
+    wanted.extend([config, dad_token::address::RENT_SYSVAR]);
     for _ in 0..8 {
         if wanted.is_empty() {
             break;
@@ -82,7 +82,7 @@ async fn main() -> Result<(), String> {
         wanted = book.set_accounts(got).wanted;
     }
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    let program_data = Address::new_from_array(dad_desktop_engine::dad_wire::consts::PROGRAM_DATA);
+    let program_data = Address::new_from_array(dad_wire::consts::PROGRAM_DATA);
     let program_bytes = http.account_len(&program_data).await?;
     let b64 = base64::engine::general_purpose::STANDARD;
     let mut accounts = serde_json::Map::new();

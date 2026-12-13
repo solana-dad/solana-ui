@@ -113,11 +113,6 @@ impl GestureController {
         self.drag.kind()
     }
 
-    /// A two-finger pinch is in progress.
-    pub fn pinching(&self) -> bool {
-        self.touch.pinch.is_some()
-    }
-
     /// When the pending touch long press fires; the host calls [`GestureController::poll`] then.
     pub fn long_press_deadline(&self) -> Option<Instant> {
         self.touch.long_press_deadline()
@@ -1029,7 +1024,7 @@ mod tests {
         let id = with_trend(&mut h);
         // The painter's exact hit test: the second handle at (302.5, 100).
         h.renderer.shape_screen[0].hit_test = Some(Box::new(|p: ScreenPoint, tolerance: f64| {
-            ((p.x - 302.5).hypot(p.y - 100.) <= tolerance + 2.).then_some(crate::drawings::types::DrawingHit::Anchor { index: 1, cursor: None })
+            ((p.x - 302.5).hypot(p.y - 100.) <= tolerance + 2.).then_some(DrawingHit::Anchor { index: 1, cursor: None })
         }));
         let zone = zone_at(&h, 302.5, 100.);
         hit_test_at(&mut h, 302.5, 100., zone, 1.);

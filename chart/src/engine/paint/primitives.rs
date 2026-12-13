@@ -5,7 +5,6 @@
 
 use crate::canvas::{Canvas, TextAlign, TextBaseline};
 use crate::core::theme::is_light_color;
-use crate::engine::layout::TIME_AXIS_H;
 use crate::engine::paint::pixel::{align_to_device, context_pixel_ratio};
 use crate::engine::paint::view::FinanceView;
 
@@ -64,10 +63,6 @@ pub fn time_axis_top_of(v: &FinanceView<'_>) -> f64 {
         return pane.top + pane.h;
     }
     v.scale.plot_t + v.scale.plot_h
-}
-
-pub fn time_axis_height() -> f64 {
-    TIME_AXIS_H
 }
 
 /// A pill's background and text colours.

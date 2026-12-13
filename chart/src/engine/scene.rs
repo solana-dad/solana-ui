@@ -92,15 +92,6 @@ pub fn layer_order(layer: FinanceLayerId) -> &'static [FinanceMarkKind] {
     }
 }
 
-/// The layer a mark paints on (the axis-tag pass runs on both).
-pub fn finance_mark_layer(kind: FinanceMarkKind) -> FinanceLayerId {
-    if MAIN_ORDER.contains(&kind) {
-        FinanceLayerId::Main
-    } else {
-        FinanceLayerId::Overlay
-    }
-}
-
 pub fn paint_finance_mark(
     kind: FinanceMarkKind,
     ctx: &mut Canvas<'_>,

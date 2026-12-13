@@ -37,9 +37,6 @@ use serde::{Deserialize, Serialize};
 
 use dad_frame::Atoms;
 
-/// The notification method of `hubSubscribe`.
-pub const HUB_NOTIFICATION: &str = "hubNotification";
-
 /// What a frame is.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
@@ -445,7 +442,7 @@ impl HubState {
                 self.clock = f.clock;
                 self.keys = Arc::new(keys);
                 self.pools = pools;
-                self.gap = f.gap.clone();
+                self.gap.clone_from(&f.gap);
                 self.continuous_since = f.continuous_since;
                 self.ready = true;
                 self.live = true;
@@ -486,7 +483,7 @@ impl HubState {
                 }
                 self.keys = Arc::new(keys);
                 if let Some(p) = &f.pools {
-                    self.pools = p.clone();
+                    self.pools.clone_from(p);
                 }
                 if let Some(c) = f.clock {
                     self.clock = Some(c);

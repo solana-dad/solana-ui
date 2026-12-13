@@ -108,11 +108,6 @@ impl<V> InputMap<V> {
         Some(self.entries.remove(index).1)
     }
 
-    /// The entry at a declaration position.
-    pub fn get_index(&self, index: usize) -> Option<(&str, &V)> {
-        self.entries.get(index).map(|(k, v)| (k.as_str(), v))
-    }
-
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(k, _)| k.as_str())
     }
@@ -1117,19 +1112,6 @@ impl fmt::Debug for IndicatorDefinition {
 
 // ── Presets ─────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct IndicatorPreset {
-    /// Row label; defaults to `"<name> <length>"`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    /// Study name resolved against built-ins + `custom_studies`.
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub length: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<String>,
-}
-
 // ── Plot styles (chart-api.d.ts) ────────────────────────────────────────────
 
 /// Style of one study plot, set through createStudy overrides or
@@ -1216,14 +1198,4 @@ pub struct StudyChange {
     pub id: String,
     /// Present for `error`: why compute/update failed (surfaced in the legend).
     pub error: Option<String>,
-}
-
-/// The default value of every input in a schema.
-pub fn default_input_values(schema: &StudyInputSchema) -> StudyInputValues {
-    schema.iter().map(|(id, input)| (id, input.default.clone())).collect()
-}
-
-/// Whether a definition advances bar by bar.
-pub fn is_incremental_indicator(definition: &IndicatorDefinition) -> bool {
-    definition.update.is_some()
 }

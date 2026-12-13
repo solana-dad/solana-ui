@@ -256,7 +256,7 @@ impl Device {
     }
 
     /// Where the wallet file is.
-    pub fn path(&self) -> &std::path::Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
@@ -749,7 +749,7 @@ mod tests {
         let rx = d.sign(vec![(mine.clone(), wire.clone())]);
         assert!(matches!(rx.blocking_recv().unwrap()[0], Err(VaultError::Refused(_))));
 
-        let rx = d.sign_send(mine.clone(), wire.clone());
+        let rx = d.sign_send(mine, wire.clone());
         let v = wait(&d, |v| v.review.is_some());
         let r = v.review.unwrap();
         assert!(r.swaps.is_empty());
@@ -801,7 +801,7 @@ mod tests {
         std::fs::create_dir_all(&latest).unwrap();
         assert_eq!(data_dir_in(&base), latest, "the latest name is the one in use");
         let m = migrate_data_dir_in(&base);
-        assert_eq!(m, Migration::Moved { from: latest.clone(), to: base.join(DATA_DIR) });
+        assert_eq!(m, Migration::Moved { from: latest, to: base.join(DATA_DIR) });
         assert!(oldest.exists(), "an older directory is left alone");
         assert_eq!(migrate_data_dir_in(&base), Migration::None);
         let _ = std::fs::remove_dir_all(&base);

@@ -1046,7 +1046,7 @@ impl Desk {
             );
         }
         if all.iter().any(|a| self.held_out(&trading, a)) {
-            rows = rows.child(div().px(px(8.)).py(px(6.)).text_size(px(11.5)).text_color(p.muted).child(cap_hint.clone()));
+            rows = rows.child(div().px(px(8.)).py(px(6.)).text_size(px(11.5)).text_color(p.muted).child(cap_hint));
         }
 
         let hover = p.text;

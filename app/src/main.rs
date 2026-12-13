@@ -66,10 +66,10 @@ fn main() {
         device::Settings { policy: prefs.policy(), ..device::Settings::default() },
     );
     let engine = Engine::start(prefs.connection.clone(), prefs.dad.clone(), device.clone());
-    gpui_kit::application()
+    application()
         .with_assets(assets::Assets)
         .run(move |cx| {
-            gpui_kit::init(cx);
+            init(cx);
             ui::Tips::register(cx);
             assets::register_fonts(cx);
             assets::register_chart_icons();
@@ -99,7 +99,7 @@ fn main() {
                 app_owns_titlebar_drag: true,
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, move |window, cx| {
+            open_window(options, cx, move |window, cx| {
                 cx.new(|cx| shell::Desk::new(engine.clone(), device.clone(), prefs.clone(), window, cx))
             })
             .expect("the window");

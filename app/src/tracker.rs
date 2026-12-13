@@ -152,7 +152,7 @@ impl Activity {
             "deploy" => {
                 let r = e.deploy_row();
                 let d = r.deploy().cloned().unwrap_or_default();
-                let what = What::Deploy { mint: r.id.clone(), name: d.name, symbol: d.symbol, platform: d.platform };
+                let what = What::Deploy { mint: r.id, name: d.name, symbol: d.symbol, platform: d.platform };
                 (what, None)
             }
             _ => return None,

@@ -1136,22 +1136,6 @@ impl ShapeStore {
         self.edit(ctx, commands, id, |s| s.points[0].price = Some(price))
     }
 
-    pub fn bring_to_front<T: ShapeStoreHost>(&mut self, ctx: &mut ChartContext, commands: &mut CommandStack<T>, id: &str) -> Result<(), ShapeError> {
-        self.reorder(ctx, commands, id, ZOrderPosition::Front)
-    }
-
-    pub fn bring_forward<T: ShapeStoreHost>(&mut self, ctx: &mut ChartContext, commands: &mut CommandStack<T>, id: &str) -> Result<(), ShapeError> {
-        self.reorder(ctx, commands, id, ZOrderPosition::Forward)
-    }
-
-    pub fn send_backward<T: ShapeStoreHost>(&mut self, ctx: &mut ChartContext, commands: &mut CommandStack<T>, id: &str) -> Result<(), ShapeError> {
-        self.reorder(ctx, commands, id, ZOrderPosition::Backward)
-    }
-
-    pub fn send_to_back<T: ShapeStoreHost>(&mut self, ctx: &mut ChartContext, commands: &mut CommandStack<T>, id: &str) -> Result<(), ShapeError> {
-        self.reorder(ctx, commands, id, ZOrderPosition::Back)
-    }
-
     /// Overrides plus `text`.
     pub fn get_properties(&self, id: &str) -> Result<ShapeProperties, ShapeError> {
         let shape = &self.shapes[self.live(id)?];

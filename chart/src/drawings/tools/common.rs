@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::canvas::Canvas;
 use crate::core::theme::is_light_color;
 use crate::drawings::types::{
-    DrawingCursor, DrawingEnv, DrawingHit, DrawingLineStyle, DrawingPaintEnv, DrawingPropField, DrawingProps,
+    DrawingCursor, DrawingEnv, DrawingHit, DrawingLineStyle, DrawingPropField, DrawingProps,
     DrawingState,
 };
 use crate::engine::paint::view::{Rect, ScreenPoint};
@@ -49,8 +49,6 @@ impl std::fmt::Debug for BuiltinEnvExtras {
 /// [`DrawingEnv`] with the extras (`DrawingEnv & BuiltinEnvExtras`): the
 /// extras are a field of every environment here.
 pub type BuiltinEnv = DrawingEnv;
-/// [`DrawingPaintEnv`] with the extras.
-pub type BuiltinPaintEnv<'a> = DrawingPaintEnv<'a>;
 pub type Props = DrawingProps;
 pub type AnyState = DrawingState;
 /// Built-ins are typed with erased props and coerce every value they read.

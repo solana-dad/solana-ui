@@ -96,7 +96,7 @@ const TOOLS: [(SidebarToolId, &str); 9] = [
 
 /// A colour as the canvas reads it.
 fn css(c: Hsla) -> String {
-    let c: gpui_kit::Rgba = c.into();
+    let c: Rgba = c.into();
     format!(
         "rgba({},{},{},{})",
         (c.r * 255.).round(),
@@ -1474,13 +1474,13 @@ fn color_mark(color: &str) -> Div {
 
 fn fill_of(color: &str) -> Hsla {
     let c = dad_chart::canvas::parse_color(color).unwrap_or(dad_chart::canvas::Rgba { r: 0.47, g: 0.48, b: 0.53, a: 1. });
-    gpui_kit::Rgba { r: c.r, g: c.g, b: c.b, a: 1. }.into()
+    Rgba { r: c.r, g: c.g, b: c.b, a: 1. }.into()
 }
 
 /// A colour to pick: a 16px square with a hairline.
 fn swatch(id: SharedString, color: &'static str, p: &Palette) -> Stateful<Div> {
     let c = dad_chart::canvas::parse_color(color).unwrap_or(dad_chart::canvas::Rgba::TRANSPARENT);
-    let fill: Hsla = gpui_kit::Rgba { r: c.r, g: c.g, b: c.b, a: c.a }.into();
+    let fill: Hsla = Rgba { r: c.r, g: c.g, b: c.b, a: c.a }.into();
     div().id(id).size(px(16.)).flex_none().rounded(px(4.)).bg(fill).border_1().border_color(p.border).cursor_pointer()
 }
 

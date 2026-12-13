@@ -115,7 +115,7 @@ impl Desk {
                     .items_center()
                     .gap(px(6.))
                     .pb(px(16.))
-                    .child(img(crate::assets::brand()).size(px(56.)).flex_none())
+                    .child(img(assets::brand()).size(px(56.)).flex_none())
                     .child(
                         h_flex()
                             .mb(px(14.))
@@ -162,7 +162,7 @@ impl Desk {
                         Some(e) => d
                             .text_color(p.danger)
                             .child(ui::icon("circle-alert").size(px(13.)).text_color(p.danger))
-                            .child(div().min_w_0().truncate().child(fmt::first_line(&e).to_string())),
+                            .child(div().min_w_0().truncate().child(fmt::first_line(&e))),
                         None => match lacks {
                             Some(words) => d.text_color(if matches { p.faint } else { p.warning }).child(words),
                             None => d

@@ -45,7 +45,7 @@ fn ws(k: &Address) -> AccountMeta {
 }
 
 fn ata(owner: &Address, program: &Address, mint: &Address) -> Address {
-    dad_desktop_engine::dad_token::pda::ata(owner, program, mint).unwrap()
+    dad_token::pda::ata(owner, program, mint).unwrap()
 }
 
 /// The book the recorded markets make: their snapshots, the hub window, the
@@ -76,7 +76,7 @@ fn book() -> Book {
         };
         (k.parse().unwrap(), held)
     });
-    let left = book.set_accounts(accounts.collect::<Vec<_>>());
+    let left = book.set_accounts(accounts);
     assert!(left.wanted.is_empty(), "the fixture holds what the pools read: {:?}", left.wanted);
     book.read_deploy(doc["programBytes"].as_u64().map(|n| n as u32));
     assert!(book.deploy.is_some());

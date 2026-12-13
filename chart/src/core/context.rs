@@ -279,9 +279,6 @@ pub const DEFAULT_VISIBLE_BARS: f64 = 120.;
 /// for the current plot width.
 pub const DEFAULT_BAR_SPACING: f64 = 6.;
 
-/// Every main-series style the painters implement.
-pub const CHART_STYLES: &[ChartStyle] = ChartStyleName::ALL;
-
 /// An `overrides` value (TradingView's open map of chart properties).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -608,10 +605,6 @@ impl ChartContext {
     /// separate overlay layer), so this is also `requestOverlayPaint()`.
     pub fn request_paint(&self) {
         self.paint_requested.set(true);
-    }
-
-    pub fn request_overlay_paint(&self) {
-        self.request_paint();
     }
 
     /// Whether a repaint was requested since the last call; clears it.

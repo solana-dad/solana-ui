@@ -56,9 +56,6 @@ pub struct Palette {
     pub l1: Hsla,
     pub l2: Hsla,
     pub l3: Hsla,
-    /// An opaque control (a button, an input) on the canvas.
-    #[allow(dead_code)]
-    pub control: Hsla,
 }
 
 impl Global for Palette {}
@@ -101,7 +98,6 @@ impl Palette {
             l1: c(0x0f1011),
             l2: c(0x141516),
             l3: c(0x191a1b),
-            control: c(0x1c1c1f),
         }
     }
 
@@ -132,7 +128,6 @@ impl Palette {
             l1: c(0xf5f5f6),
             l2: c(0xefeff1),
             l3: c(0xe9e9ec),
-            control: c(0xffffff),
         }
     }
 

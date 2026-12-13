@@ -46,7 +46,7 @@ pub fn layout_for(saved: &Saved, market: &str) -> ChartLayout {
 pub fn store(market: &str, layout: &ChartLayout) {
     let mut saved = load();
     saved.style = layout.style;
-    saved.studies = layout.studies.clone();
+    saved.studies.clone_from(&layout.studies);
     if layout.drawings.is_empty() {
         saved.drawings.remove(market);
     } else {

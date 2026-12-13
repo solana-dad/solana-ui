@@ -54,10 +54,6 @@ use crate::studies::types::{
 };
 use crate::types::Bar;
 
-/// Studies are registry-driven; any registered name is valid.
-#[deprecated = "studies are registry-driven; any registered name is valid"]
-pub type StudyKind = String;
-
 /// What to do with inputs that do not validate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InvalidInputs {
@@ -353,15 +349,7 @@ pub struct StudyCommand {
 }
 
 impl StudyCommand {
-    /// Undo on the store directly (a host that keeps its own history).
-    pub fn undo_on(&self, store: &mut StudyStore, ctx: &mut ChartContext) {
-        self.undo.run(store, ctx);
-    }
 
-    /// Redo on the store directly.
-    pub fn redo_on(&self, store: &mut StudyStore, ctx: &mut ChartContext) {
-        self.redo.run(store, ctx);
-    }
 }
 
 impl<H: StudyHost> Command<H> for StudyCommand {
@@ -473,7 +461,7 @@ impl StudyStore {
                 }
             }
         };
-        study.id = id.clone();
+        study.id.clone_from(&id);
         self.initialise_runtime(&study);
         self.recompute_new(ctx, &mut study);
         self.items.push(study);
@@ -620,7 +608,7 @@ impl StudyStore {
                 return false;
             }
         };
-        study.id = snapshot.id.clone();
+        study.id.clone_from(&snapshot.id);
         ctx.ids.reserve(IdNamespace::Study, &study.id);
         self.initialise_runtime(&study);
         self.recompute_new(ctx, &mut study);

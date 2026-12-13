@@ -28,7 +28,7 @@ use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::pages::monitor::{self, copy_button, current, found, mcap, open_button, place, traded, Heard, HEARD_KEPT};
+use crate::pages::monitor::{self, address_buttons, current, found, mcap, names, place, socials, titled, traded, Heard, HEARD_KEPT};
 use crate::prefs::Recent;
 use crate::shell::{is_pubkey, pick, Desk, Opens as _};
 use crate::theme::{Pal, Palette};
@@ -137,8 +137,8 @@ fn list_over(list: BoardList, window: Window) -> Query {
 fn named(mut r: Row, recent: &Recent) -> Row {
     if r.name().is_none() && !recent.name.is_empty() {
         let d = r.token.get_or_insert_with(Default::default).deploy.get_or_insert_with(Default::default);
-        d.name = recent.name.clone();
-        d.symbol = recent.symbol.clone();
+        d.name.clone_from(&recent.name);
+        d.symbol.clone_from(&recent.symbol);
     }
     r
 }
@@ -625,55 +625,15 @@ impl Desk {
     fn trend_row(&self, i: usize, r: &Row, window: Window, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let facts = self.facts(&r.id, r.token.as_ref());
         let (name, symbol) = (facts.name, facts.symbol);
-        let (title, sub) = if symbol.is_empty() {
-            (name.clone(), None)
-        } else {
-            (symbol, Some(name.clone()))
-        };
+        let (title, sub) = titled(name.clone(), symbol);
         let (vol, trades) = traded(r, window);
         let liq = r.state.as_ref().and_then(|s| s.liquidity_usd);
         let mc = mcap(&self.engine, r);
         let age = launched(r);
 
         // The token's own links, and the address's under the pointer.
-        let mut socials = h_flex().flex_none().gap(px(1.)).my(px(-4.));
-        if let Some(m) = self.links_of(r) {
-            for (id, icon, url) in [("x", "brand-x", &m.twitter), ("web", "globe", &m.website), ("tg", "send", &m.telegram)] {
-                if let Some(url) = url {
-                    socials = socials.child(open_button(id, icon, url.clone(), url.clone(), p));
-                }
-            }
-        }
-        let address = h_flex()
-            .flex_none()
-            .gap(px(2.))
-            .my(px(-4.))
-            .opacity(0.)
-            .group_hover(ROW, |s| s.opacity(1.))
-            .child(copy_button(&r.id, p))
-            .child(open_button(
-                "find",
-                "search",
-                "Search the address on X",
-                format!("https://x.com/search?q={}", r.id),
-                p,
-            ));
-        let names = h_flex()
-            .min_w_0()
-            .gap(px(6.))
-            .items_center()
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(px(140.))
-                    .truncate()
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text)
-                    .child(title),
-            )
-            .when_some(sub, |d, s| d.child(div().min_w_0().truncate().text_size(px(12.5)).text_color(p.muted).child(s)))
-            .child(address);
+        let socials = socials(self.links_of(r).as_ref(), p);
+        let names = names(title, sub, address_buttons(&r.id, ROW, p).my(px(-4.)), p);
         let venue = venue_line(r);
         // Where it launched, or that it migrated (the launchpad is then on
         // the picture's flag); nothing spills into the next column.

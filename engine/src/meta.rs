@@ -1,9 +1,9 @@
-//! A market's face and links, from the CDN ([`CDN`], or the one the
-//! account's session names): a token's logo by its mint, a perp's by its
+//! A market's face and links, from the CDN ([`CDN`]): a token's logo by
+//! its mint, a perp's by its
 //! market, a WebP of [`FACE`] pixels a side; a token's links as its
 //! deploy's metadata names them.
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use dad_token::address::{TOKEN_2022_PROGRAM as TOKEN_2022, TOKEN_PROGRAM as TOKEN};
@@ -40,32 +40,10 @@ pub enum Logo {
     Perp(String),
 }
 
-/// The CDN the session named, if it did.
-static CDN_NAMED: RwLock<Option<String>> = RwLock::new(None);
-
-/// A CDN as a session names it: a web address, its slash off.
-fn clean_cdn(url: &str) -> Option<String> {
-    let url = url.trim().trim_end_matches('/');
-    (crate::connection::web_url(url) && !url.contains(' ')).then(|| url.to_string())
-}
-
-/// The logos and links from `url` on, for every fetch from the next one.
-/// One that is not a web address is passed over.
-pub fn set_cdn(url: &str) {
-    if let Some(url) = clean_cdn(url) {
-        *CDN_NAMED.write().unwrap() = Some(url);
-    }
-}
-
-/// The CDN in use.
-pub fn cdn() -> String {
-    CDN_NAMED.read().unwrap().clone().unwrap_or_else(|| CDN.to_string())
-}
-
 impl Logo {
     /// The logo on the CDN.
     pub fn url(&self) -> String {
-        self.url_on(&cdn())
+        self.url_on(CDN)
     }
 
     fn url_on(&self, cdn: &str) -> String {
@@ -194,7 +172,7 @@ pub async fn logo(logo: &Logo) -> Result<Option<Arc<Vec<u8>>>, String> {
 
 /// A token's links; none when the CDN knows of none.
 pub async fn links(mint: &str) -> Result<Links, String> {
-    let url = format!("{}/t/{}/links.json", cdn(), mint.trim());
+    let url = format!("{CDN}/t/{}/links.json", mint.trim());
     let Some(body) = get(&url).await? else {
         return Ok(Links::default());
     };
@@ -250,14 +228,6 @@ mod tests {
             "https://cdn.solana.dad/t/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/128.webp"
         );
         assert_eq!(Logo::Perp("M1".into()).url_on(CDN), "https://cdn.solana.dad/p/M1/128.webp");
-    }
-
-    #[test]
-    fn a_cdn_named_by_the_session_is_a_web_address() {
-        assert_eq!(clean_cdn(" https://cdn.solana.dad/ ").as_deref(), Some("https://cdn.solana.dad"));
-        assert_eq!(clean_cdn("http://127.0.0.1:9000").as_deref(), Some("http://127.0.0.1:9000"));
-        assert_eq!(clean_cdn("file:///etc"), None);
-        assert_eq!(clean_cdn(""), None);
     }
 
     #[test]

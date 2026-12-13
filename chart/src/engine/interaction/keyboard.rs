@@ -66,11 +66,6 @@ impl KeyboardFocus {
         self.ring = false;
     }
 
-    /// Whether the ring is shown.
-    pub fn ring_visible(&self) -> bool {
-        self.ring
-    }
-
     /// The ring to paint, in the theme's scale text colour.
     pub fn ring(&self, chart: &Chart) -> Option<FocusRing> {
         self.ring.then(|| FocusRing {

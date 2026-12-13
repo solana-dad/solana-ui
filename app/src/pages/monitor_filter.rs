@@ -374,7 +374,7 @@ impl Desk {
             .child(toggles)
     }
 
-    fn monitor_filter_reset(&mut self, i: usize, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+    fn monitor_filter_reset(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.prefs.monitor_filters[i] = BoardFilter::default();
         self.prefs.save();
         for input in &self.monitor_bounds[i] {
@@ -387,7 +387,7 @@ impl Desk {
 /// The bounds' fields of the three columns, filled with what was kept.
 pub fn bound_inputs(
     filters: &[BoardFilter; 3],
-    window: &mut gpui_kit::Window,
+    window: &mut Window,
     cx: &mut Context<Desk>,
 ) -> [[Entity<InputState>; BOUNDS]; 3] {
     std::array::from_fn(|i| {

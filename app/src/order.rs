@@ -268,9 +268,9 @@ impl Desk {
 /// The text on a fill of the palette's up and down.
 pub fn on_tone(p: &Palette) -> Hsla {
     if p.dark {
-        gpui_kit::black()
+        black()
     } else {
-        gpui_kit::white()
+        white()
     }
 }
 

@@ -101,7 +101,7 @@ impl Desk {
         let kind = add.kind;
         match self.dev.error.as_deref() {
             Some(e) if !self.dev.busy => {
-                add.failed = Some(fmt::first_line(e).to_string());
+                add.failed = Some(fmt::first_line(e));
             }
             _ => {
                 self.close_add(cx);
@@ -273,20 +273,7 @@ impl Desk {
             .child(form)
             .child(footer);
 
-        // Pinned to the window's corner, as the other dialogs are.
-        div()
-            .id("add-scrim")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .pt(px(72.))
-            .pb(px(24.))
-            .bg(hsla(0., 0., 0., if p.dark { 0.45 } else { 0.24 }))
-            .occlude()
-            .flex()
-            .items_start()
-            .justify_center()
+        ui::dialog_scrim("add-scrim", &p)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_add(cx)))
             .child(sheet)
             .into_any_element()

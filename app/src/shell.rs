@@ -881,7 +881,7 @@ fn captions(window: &Window, p: &Palette) -> impl IntoElement {
     let max_glyph = if window.is_maximized() { "\u{e923}" } else { "\u{e922}" };
     let button = |id: &'static str, glyph: &'static str, area: WindowControlArea, close: bool| {
         let hover_bg = if close { rgb(0xe81123).into() } else { p.hover };
-        let hover_fg = if close { gpui_kit::white() } else { p.text };
+        let hover_fg = if close { white() } else { p.text };
         div()
             .id(id)
             .w(px(36.))

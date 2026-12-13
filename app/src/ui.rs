@@ -183,7 +183,7 @@ impl Render for Tips {
         let watch = canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                let (overlay, active) = (overlay.clone(), active.clone());
+                let (overlay, active) = (overlay.clone(), active);
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture {
                         return;
@@ -259,25 +259,6 @@ pub trait TipExt: StatefulInteractiveElement + ParentElement + Sized {
 
 impl<E: StatefulInteractiveElement + ParentElement + Sized> TipExt for E {}
 
-/// The type scale, in the design's pixels: 13 for controls, 12 secondary,
-/// 11 meta. Weights: `FontWeight::MEDIUM` for UI emphasis, `SEMIBOLD` for
-/// titles, never `BOLD` in the chrome.
-#[allow(dead_code)]
-pub mod text {
-    /// Meta: timestamps, units, chips, table captions.
-    pub const XS: f32 = 11.;
-    /// Secondary: labels, table cells, hints.
-    pub const SM: f32 = 12.;
-    /// Controls: buttons, inputs, tabs, rows.
-    pub const BASE: f32 = 13.;
-    /// A value that matters, a card's title.
-    pub const MD: f32 = 14.;
-    /// A panel's title.
-    pub const LG: f32 = 16.;
-    /// A page's title, a headline figure.
-    pub const XL: f32 = 20.;
-}
-
 /// A window control: 24×24, radius 6, a 16px icon in the muted text, the
 /// text color and one step up the ladder under the pointer.
 pub fn tool(id: impl Into<ElementId>, name: &str, label: &str, p: &Palette, enabled: bool) -> Stateful<Div> {
@@ -336,7 +317,6 @@ pub enum Tone {
 }
 
 /// A button's height, on the window's scale.
-#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     /// 24 tall, 12px words: inside a row or a dense toolbar.
@@ -394,17 +374,6 @@ pub fn button_icon(
     button_frame(id, tone, size, p, enabled)
         .child(button_glyph(name, glyph, tone, p, enabled))
         .child(label)
-}
-
-/// A square icon-only button of the scale: its words go in the tooltip.
-#[allow(dead_code)]
-pub fn icon_button(id: impl Into<ElementId>, name: &str, label: &str, tone: Tone, size: Size, p: &Palette, enabled: bool) -> Stateful<Div> {
-    let (h, _, _, glyph) = size.metrics();
-    button_frame(id, tone, size, p, enabled)
-        .w(px(h))
-        .px(px(0.))
-        .tip(label.to_string())
-        .child(button_glyph(name, glyph, tone, p, enabled))
 }
 
 /// The words' colors of a tone, at rest and under the pointer.
@@ -801,24 +770,81 @@ pub fn th(text: impl Into<SharedString>, p: &Palette) -> Div {
         .child(text.into())
 }
 
-/// A table's row: 36 tall, 12px at the sides, a hairline under it and one
-/// step up the ladder under the pointer. Cells go in with `.child(…)`;
-/// numeric ones right-aligned, in [`tabular`] figures.
-#[allow(dead_code)]
-pub fn table_row(id: impl Into<ElementId>, p: &Palette) -> Stateful<Div> {
-    let hover = p.hover;
-    h_flex()
+/// **A context menu's panel**: a raised card at the pointer that keeps the
+/// presses on it to itself. Its rows are [`menu_row`]s, its groups parted
+/// by a [`menu_rule`].
+pub fn menu_panel(id: impl Into<ElementId>, p: &Palette) -> Stateful<Div> {
+    v_flex()
         .id(id)
-        .h(px(36.))
-        .px(px(12.))
-        .gap(px(12.))
-        .items_center()
-        .flex_none()
-        .border_b_1()
-        .border_color(p.border)
+        .min_w(px(220.))
+        .p(px(4.))
+        .gap(px(1.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(p.border_strong)
+        .bg(p.overlay)
+        .shadow(vec![BoxShadow {
+            color: hsla(0., 0., 0., if p.dark { 0.45 } else { 0.12 }),
+            offset: point(px(0.), px(6.)),
+            blur_radius: px(16.),
+            spread_radius: px(-2.),
+            inset: false,
+        }])
+        .font_family(assets::SANS)
         .text_size(px(12.5))
-        .font_features(tabular())
-        .hover(move |s| s.bg(hover))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+}
+
+/// A row of a [`menu_panel`]: its label goes in first, then the keys that
+/// do the same, at the far end.
+pub fn menu_row(key: &'static str) -> Stateful<Div> {
+    h_flex()
+        .id(key)
+        .flex_none()
+        .gap(px(16.))
+        .justify_between()
+        .h(px(28.))
+        .px(px(8.))
+        .items_center()
+        .rounded(px(4.))
+}
+
+/// The hairline between two groups of a [`menu_panel`]'s rows.
+pub fn menu_rule(p: &Palette) -> Div {
+    div().flex_none().h(px(1.)).mx(px(-4.)).my(px(4.)).bg(p.border)
+}
+
+/// **A dialog's scrim**: the window dimmed, the dialog's sheet near its
+/// top. Pinned to the window's corner: the desk is not a flex box, and an
+/// absolute child without insets sits where the flow would put it. The
+/// sheet's top stays put as its content grows or shrinks.
+pub fn dialog_scrim(id: impl Into<ElementId>, p: &Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .pt(px(72.))
+        .pb(px(24.))
+        .bg(hsla(0., 0., 0., if p.dark { 0.45 } else { 0.24 }))
+        .occlude()
+        .flex()
+        .items_start()
+        .justify_center()
+}
+
+/// A dialog's shadow: weak and close, never a glow.
+pub fn dialog_shadow(p: &Palette) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: hsla(0., 0., 0., if p.dark { 0.45 } else { 0.12 }),
+        offset: point(px(0.), px(8.)),
+        blur_radius: px(24.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
 }
 
 /// A live dot: green when live, red when failing, gray otherwise.
@@ -923,19 +949,8 @@ pub fn field_frame(focused: bool, p: &Palette) -> Div {
 }
 
 /// Whether a text field has the keys.
-pub fn has_focus(input: &Entity<gpui_kit::component::input::InputState>, window: &Window, cx: &App) -> bool {
+pub fn has_focus(input: &Entity<component::input::InputState>, window: &Window, cx: &App) -> bool {
     input.read(cx).focus_handle(cx).is_focused(window)
-}
-
-/// A focus outline on any box: the accent, 1px, inside its edge (a box
-/// that already has a hairline gets it recolored). Never a glow.
-#[allow(dead_code)]
-pub fn focus_outline(d: Div, focused: bool, p: &Palette) -> Div {
-    if focused {
-        d.border_1().border_color(p.focus())
-    } else {
-        d
-    }
 }
 
 /// How long a copy's tick stays on its button.

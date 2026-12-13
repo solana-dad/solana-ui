@@ -301,7 +301,7 @@ mod tests {
         assert_eq!(label(&short, &[("length", n(5.))]), "Mo 5 3", "shortTitle replaces the name");
         let mut custom = mom();
         custom.format_label = Some(Box::new(|inputs| {
-            let get = |key: &str| inputs.get(key).and_then(StudyInputPrimitive::as_f64).map(crate::studies::js::number_string).unwrap_or_default();
+            let get = |key: &str| inputs.get(key).and_then(StudyInputPrimitive::as_f64).map(js::number_string).unwrap_or_default();
             Ok(format!("Momentum({}/{})", get("length"), get("smooth")))
         }));
         assert_eq!(label(&custom, &[("length", n(7.))]), "Momentum(7/3)", "formatLabel receives defaults merged with the instance inputs");

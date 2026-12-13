@@ -232,6 +232,26 @@ impl Desk {
         self.portfolio.transfer.dialog.is_some()
     }
 
+    /// A field that opens the list of `which` under it, and closes it.
+    fn picker(id: &'static str, which: Picking, open: bool, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (hover, edge) = (p.wash(0.06), p.border_strong);
+        h_flex()
+            .id(id)
+            .h(px(52.))
+            .px(px(12.))
+            .gap(px(8.))
+            .items_center()
+            .rounded(px(8.))
+            .bg(p.wash(0.035))
+            .border_1()
+            .border_color(if open { p.border_strong } else { p.border })
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover).border_color(edge))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.with_dialog(cx, |d| d.picking = if d.picking == Some(which) { None } else { Some(which) })
+            }))
+    }
+
     fn with_dialog(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Dialog)) {
         if let Some(d) = &mut self.portfolio.transfer.dialog {
             f(d);
@@ -547,28 +567,13 @@ impl Desk {
             .border_1()
             .border_color(p.border_strong)
             .bg(p.overlay)
-            .shadow(dialog_shadow(&p))
+            .shadow(ui::dialog_shadow(&p))
             .text_size(px(13.))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(head)
             .child(body);
-        // Pinned to the window's corner, as the wallet's dialog is; its top
-        // stays put as its content grows or shrinks (a list opened, another
-        // mode), so its tabs do not move under the pointer.
-        div()
-            .id("transfer-scrim")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .pt(px(72.))
-            .pb(px(24.))
-            .bg(hsla(0., 0., 0., if p.dark { 0.45 } else { 0.24 }))
-            .occlude()
-            .flex()
-            .items_start()
-            .justify_center()
+        ui::dialog_scrim("transfer-scrim", &p)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_transfer(cx)))
             .child(sheet)
             .into_any_element()
@@ -600,24 +605,7 @@ impl Desk {
                 )
                 .child(div().flex_none().text_color(p.body).font_features(ui::tabular()).child(sol))
         };
-        let (hover, edge) = (p.wash(0.06), p.border_strong);
-        let field = h_flex()
-            .id("transfer-from")
-            .h(px(52.))
-            .px(px(12.))
-            .gap(px(8.))
-            .items_center()
-            .rounded(px(8.))
-            .bg(p.wash(0.035))
-            .border_1()
-            .border_color(if open { p.border_strong } else { p.border })
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover).border_color(edge))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.with_dialog(cx, |d| {
-                    d.picking = if d.picking == Some(Picking::Wallet) { None } else { Some(Picking::Wallet) }
-                })
-            }))
+        let field = Self::picker("transfer-from", Picking::Wallet, open, p, cx)
             .child(line(&d.from))
             .child(ui::icon(if open { "chevron-up" } else { "chevron-down" }).size(px(14.)).text_color(p.faint));
         let label = if d.mode == Mode::Receive { "Wallet" } else { "From" };
@@ -688,24 +676,7 @@ impl Desk {
                         .child(div().text_size(px(11.5)).text_color(p.muted).child(fmt::opt_usd(a.value().filter(|_| a.known)))),
                 )
         };
-        let (hover, edge) = (p.wash(0.06), p.border_strong);
-        let field = h_flex()
-            .id("transfer-asset")
-            .h(px(52.))
-            .px(px(12.))
-            .gap(px(8.))
-            .items_center()
-            .rounded(px(8.))
-            .bg(p.wash(0.035))
-            .border_1()
-            .border_color(if open { p.border_strong } else { p.border })
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover).border_color(edge))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.with_dialog(cx, |d| {
-                    d.picking = if d.picking == Some(Picking::Asset) { None } else { Some(Picking::Asset) }
-                })
-            }))
+        let field = Self::picker("transfer-asset", Picking::Asset, open, p, cx)
             .child(line(a))
             .child(ui::icon(if open { "chevron-up" } else { "chevron-down" }).size(px(14.)).text_color(p.faint));
         let mut col = v_flex().gap(px(6.)).child(Self::field_label("Asset", p)).child(field);
@@ -1114,36 +1085,8 @@ impl Desk {
                 .child(div().min_w_0().flex().justify_end().child(value))
         };
         let text = |s: String| div().text_color(p.text).child(s).into_any_element();
-        let mut sheet = v_flex()
-            .w(px(380.))
-            .p(px(20.))
-            .gap(px(4.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(p.border_strong)
-            .bg(p.overlay)
-            .shadow(dialog_shadow(&p))
-            .text_size(px(13.))
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .pb(px(8.))
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(ui::icon("shield-check").size(px(16.)).text_color(p.accent))
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child(if burn { "Review · Burn" } else { "Review · Send" }),
-                            ),
-                    )
-                    .child(crate::review::countdown(left, &p)),
-            )
+        let title = if burn { "Review · Burn" } else { "Review · Send" };
+        let mut sheet = crate::review::review_sheet(380., title, left, &p)
             .child(
                 v_flex()
                     .items_center()
@@ -1233,29 +1176,6 @@ impl Desk {
                             .on_click(cx.listener(move |this, _, _, _| this.device.decide(id, true))),
                     ),
             );
-        div()
-            .id("review-scrim")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .bg(hsla(0., 0., 0., if p.dark { 0.35 } else { 0.19 }))
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(sheet)
-            .into_any_element()
+        crate::review::review_scrim(sheet, &p)
     }
-}
-
-/// A dialog's shadow: weak and close, never a glow.
-fn dialog_shadow(p: &Palette) -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: hsla(0., 0., 0., if p.dark { 0.45 } else { 0.12 }),
-        offset: point(px(0.), px(8.)),
-        blur_radius: px(24.),
-        spread_radius: px(0.),
-        inset: false,
-    }]
 }

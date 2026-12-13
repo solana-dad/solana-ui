@@ -373,7 +373,7 @@ impl Engine {
     pub fn status(&self) -> Status {
         let mut s = self.shared.status.lock().unwrap().clone();
         let book = self.shared.book.read().unwrap();
-        s.origin = book.origin.clone();
+        s.origin.clone_from(&book.origin);
         s.head = book.head();
         s.pools = book.pools_len();
         s.hub = book.hub_live();
@@ -1676,24 +1676,9 @@ async fn send(
     signed: Vec<u8>,
     tx: watch::Sender<Progress>,
 ) {
-    let Some(sig) = signature_of(&signed) else {
-        let _ = tx.send(Progress::Failed {
-            signature: None,
-            why: "the signed wire is too short".into(),
-        });
+    let Some((sig, wire)) = send_once(http, &signed, &tx).await else {
         return;
     };
-    let wire = base64::engine::general_purpose::STANDARD.encode(&signed);
-    if let Err(e) = http.send(&wire).await {
-        let _ = tx.send(Progress::Failed {
-            signature: Some(sig),
-            why: e,
-        });
-        return;
-    }
-    let _ = tx.send(Progress::Sent {
-        signature: sig.clone(),
-    });
     let sent = Sent {
         sig: &sig,
         wire: &wire,
@@ -1868,25 +1853,35 @@ async fn perp(shared: Arc<Shared>, http: Http, legs: Vec<PerpLeg>) {
     futures_util::future::join_all(sends).await;
 }
 
-/// Send one signed order or send, again every [`RESEND_EVERY`] until the
-/// chain says it is confirmed or failed, or its blockhash ends.
-async fn send_polled(http: &Http, hashed: Instant, last_valid: u64, signed: Vec<u8>, tx: watch::Sender<Progress>) {
-    let Some(sig) = signature_of(&signed) else {
+/// **The first send of a signed transaction**: its signature and its wire
+/// in base64 once the node took it, told as sent; `None` once told why
+/// not (a wire too short to sign, a node that refused it).
+async fn send_once(http: &Http, signed: &[u8], tx: &watch::Sender<Progress>) -> Option<(String, String)> {
+    let Some(sig) = signature_of(signed) else {
         let _ = tx.send(Progress::Failed {
             signature: None,
             why: "the signed wire is too short".into(),
         });
-        return;
+        return None;
     };
-    let wire = base64::engine::general_purpose::STANDARD.encode(&signed);
+    let wire = base64::engine::general_purpose::STANDARD.encode(signed);
     if let Err(e) = http.send(&wire).await {
         let _ = tx.send(Progress::Failed {
             signature: Some(sig),
             why: e,
         });
-        return;
+        return None;
     }
     let _ = tx.send(Progress::Sent { signature: sig.clone() });
+    Some((sig, wire))
+}
+
+/// Send one signed order or send, again every [`RESEND_EVERY`] until the
+/// chain says it is confirmed or failed, or its blockhash ends.
+async fn send_polled(http: &Http, hashed: Instant, last_valid: u64, signed: Vec<u8>, tx: watch::Sender<Progress>) {
+    let Some((sig, wire)) = send_once(http, &signed, &tx).await else {
+        return;
+    };
     let mut every = tokio::time::interval(RESEND_EVERY);
     // Just sent: the first look is one period away.
     every.reset();

@@ -678,7 +678,7 @@ mod tests {
         );
         v.unlock("correct horse").unwrap();
         let listed = v.wallets().unwrap();
-        assert_eq!(listed, vec![a.clone(), b.clone()]);
+        assert_eq!(listed, vec![a.clone(), b]);
 
         // The file never holds a key or an address in the clear.
         let raw = fs::read_to_string(&path).unwrap();

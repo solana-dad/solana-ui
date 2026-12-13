@@ -608,9 +608,6 @@ impl<'a> Canvas<'a> {
         self.path = saved;
     }
 
-    /// The host clears its surface each frame: nothing to erase.
-    pub fn clear_rect(&mut self, _x: f64, _y: f64, _w: f64, _h: f64) {}
-
     // ── paths ───────────────────────────────────────────────────────────
 
     pub fn begin_path(&mut self) {

@@ -72,7 +72,7 @@ pub const USDT: Address = Address::from_str_const("Es9vMFrzaCERmJfrF4H2FYD4KCoNk
 
 /// Where a swap is, as [`Engine::swap`] reports it: `borrow()` reads it
 /// without waiting.
-pub type SwapWatch = tokio::sync::watch::Receiver<Progress>;
+pub type SwapWatch = watch::Receiver<Progress>;
 
 /// The channel the engine's answers come back on.
 pub use tokio::sync::watch;

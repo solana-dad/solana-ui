@@ -1006,33 +1006,9 @@ impl TradingStore {
         self.move_line(ctx, id, price, TradingMovePhase::Moved, TradingMoveReason::Api).map(|_| ())
     }
 
-    pub fn get_text(&self, id: &str) -> String {
-        self.get(id).map(|l| l.text.clone()).unwrap_or_default()
-    }
-
-    pub fn set_text(&mut self, ctx: &ChartContext, id: &str, text: &str) {
-        self.mutate(ctx, id, |line| line.text = text.to_string());
-    }
-
-    pub fn get_quantity(&self, id: &str) -> String {
-        self.get(id).map(|l| l.quantity.clone()).unwrap_or_default()
-    }
-
     pub fn set_quantity(&mut self, ctx: &ChartContext, id: &str, quantity: impl Into<TradingQuantity>) {
         let text = quantity_text(Some(&quantity.into()));
         self.mutate(ctx, id, |line| line.quantity = text);
-    }
-
-    pub fn set_editable(&mut self, ctx: &ChartContext, id: &str, editable: bool) {
-        self.mutate(ctx, id, |line| line.editable = editable);
-    }
-
-    pub fn set_line_color(&mut self, ctx: &ChartContext, id: &str, color: &str) {
-        self.mutate(ctx, id, |line| line.line_color = color.to_string());
-    }
-
-    pub fn set_line_style(&mut self, ctx: &ChartContext, id: &str, style: TradingLineStyle) {
-        self.mutate(ctx, id, |line| line.line_style = style);
     }
 
     pub fn set_line_width(&mut self, ctx: &ChartContext, id: &str, width: f64) {
@@ -1041,42 +1017,6 @@ impl TradingStore {
                 line.line_width = width.max(1.);
             }
         });
-    }
-
-    pub fn set_body_background_color(&mut self, ctx: &ChartContext, id: &str, color: &str) {
-        self.mutate(ctx, id, |line| line.body_background_color = color.to_string());
-    }
-
-    pub fn set_body_text_color(&mut self, ctx: &ChartContext, id: &str, color: &str) {
-        self.mutate(ctx, id, |line| line.body_text_color = color.to_string());
-    }
-
-    pub fn set_quantity_background_color(&mut self, ctx: &ChartContext, id: &str, color: &str) {
-        self.mutate(ctx, id, |line| line.quantity_background_color = color.to_string());
-    }
-
-    pub fn set_quantity_text_color(&mut self, ctx: &ChartContext, id: &str, color: &str) {
-        self.mutate(ctx, id, |line| line.quantity_text_color = color.to_string());
-    }
-
-    pub fn set_cancel_button_background_color(&mut self, ctx: &ChartContext, id: &str, color: &str) {
-        self.mutate(ctx, id, |line| line.cancel_button_background_color = color.to_string());
-    }
-
-    pub fn set_cancel_button_icon_color(&mut self, ctx: &ChartContext, id: &str, color: &str) {
-        self.mutate(ctx, id, |line| line.cancel_button_icon_color = color.to_string());
-    }
-
-    pub fn set_tooltip(&mut self, ctx: &ChartContext, id: &str, text: &str) {
-        self.mutate(ctx, id, |line| line.tooltip = text.to_string());
-    }
-
-    pub fn set_modify_tooltip(&mut self, ctx: &ChartContext, id: &str, text: &str) {
-        self.mutate(ctx, id, |line| line.modify_tooltip = text.to_string());
-    }
-
-    pub fn set_cancel_tooltip(&mut self, ctx: &ChartContext, id: &str, text: &str) {
-        self.mutate(ctx, id, |line| line.cancel_tooltip = text.to_string());
     }
 
     fn register(&mut self, ctx: &ChartContext, id: &str, slot: TradingCallbackSlot, callback: TradingLineCallback) {
@@ -1122,11 +1062,6 @@ impl TradingStore {
         self.brackets.get(id).and_then(|r| r.take_profit_id.clone())
     }
 
-    pub fn set_bracket_entry_price(&mut self, ctx: &ChartContext, id: &str, price: f64) -> Result<(), String> {
-        let Some(entry) = self.bracket_entry_id(id) else { return Ok(()) };
-        self.set_price(ctx, &entry, price)
-    }
-
     /// Move the stop-loss leg, or add one when the bracket has none.
     pub fn set_bracket_stop_loss_price(&mut self, ctx: &mut ChartContext, id: &str, price: f64) -> Result<(), String> {
         self.set_bracket_exit(ctx, id, price, TradingLineKind::StopLoss)
@@ -1165,7 +1100,7 @@ impl TradingStore {
             id: Some(leg_id),
             price: Some(price),
             text: Some(text),
-            ..record.common.clone()
+            ..record.common
         };
         let created = self.create_line(ctx, options, Some(kind), Some(id))?;
         if let Some(record) = self.brackets.get_mut(id) {

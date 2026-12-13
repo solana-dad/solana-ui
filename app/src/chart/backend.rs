@@ -126,7 +126,7 @@ impl Backend for GpuiBackend<'_> {
         let (ascent, descent) = (line.ascent, line.descent);
         let origin = point(self.origin.x + px(x as f32), self.origin.y + px(y as f32) - ascent);
         self.clipped(clip, |window, cx| {
-            let _ = line.paint(origin, ascent + descent, gpui_kit::TextAlign::Left, None, window, cx);
+            let _ = line.paint(origin, ascent + descent, TextAlign::Left, None, window, cx);
         });
     }
 

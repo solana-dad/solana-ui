@@ -1156,15 +1156,7 @@ impl Desk {
         let item = |key: &'static str, label: &'static str, keys: Option<&'static str>, on: bool, danger: bool, act: Do| {
             let hover = p.hover;
             let address = address.clone();
-            h_flex()
-                .id(key)
-                .flex_none()
-                .gap(px(16.))
-                .justify_between()
-                .h(px(28.))
-                .px(px(8.))
-                .items_center()
-                .rounded(px(4.))
+            ui::menu_row(key)
                 .text_color(if !on {
                     p.faint
                 } else if danger {
@@ -1182,28 +1174,8 @@ impl Desk {
                 .child(label)
                 .when_some(keys, |d, keys| d.child(div().text_color(p.faint).text_size(px(11.5)).child(keys)))
         };
-        let rule = || div().flex_none().h(px(1.)).mx(px(-4.)).my(px(4.)).bg(p.border);
-        let menu = v_flex()
-            .id("wallet-menu")
-            .min_w(px(220.))
-            .p(px(4.))
-            .gap(px(1.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(p.border_strong)
-            .bg(p.overlay)
-            .shadow(vec![BoxShadow {
-                color: hsla(0., 0., 0., if p.dark { 0.45 } else { 0.12 }),
-                offset: point(px(0.), px(6.)),
-                blur_radius: px(16.),
-                spread_radius: px(-2.),
-                inset: false,
-            }])
-            .font_family(assets::SANS)
-            .text_size(px(12.5))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        let rule = || ui::menu_rule(&p);
+        let menu = ui::menu_panel("wallet-menu", &p)
             .on_mouse_down_out(move |_, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     if this.sidebar.menu.take().is_some() {

@@ -321,7 +321,7 @@ impl Desk {
         for s in &mut self.perp_trade.sending {
             let now = s.watch.progress.borrow().clone();
             if s.placed.is_none() {
-                s.placed = s.watch.placed.borrow().clone();
+                s.placed.clone_from(&s.watch.placed.borrow());
             }
             if s.progress != now {
                 s.progress = now;

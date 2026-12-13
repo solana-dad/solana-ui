@@ -46,10 +46,6 @@ use super::types::{DragSession, InteractionHandler, KeyEvent, PointerDownResult,
 /// A double-click this soon after placing a draft point belongs to the drafting clicks.
 const DRAFT_DBLCLICK_MS: u64 = 600;
 
-/// Accessible name of the inline editor (`drawing.text.editor`).
-pub const TEXT_EDITOR_LABEL: &str = "Drawing text";
-/// Placeholder of the inline editor (`drawing.text.placeholder`).
-pub const TEXT_EDITOR_PLACEHOLDER: &str = "Text";
 /// The editor's `line-height`.
 pub const TEXT_EDITOR_LINE_HEIGHT: f64 = 1.3;
 
@@ -417,7 +413,7 @@ impl DragSession for ShapeDrag {
         // A press still inside the slop moved nothing, so there is nothing to undo.
         let (true, Some(before)) = (self.dragging, &self.before) else { return false };
         let Some(shape) = h.shapes.get_mut(&self.id) else { return false };
-        shape.points = before.points.clone();
+        shape.points.clone_from(&before.points);
         h.request_paint();
         true
     }

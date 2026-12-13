@@ -229,21 +229,21 @@ pub fn define_indicator(definition: IndicatorDefinition) -> Result<IndicatorHand
 
     let compute_indicator = indicator.clone();
     let compute_inputs = inputs.clone();
-    let compute_color = first_color.clone().unwrap_or_default();
+    let compute_color = first_color.unwrap_or_default();
     let mut handle = StudyDefinition::new(name.clone(), indicator.pane, move |bars: &[Bar], values: &StudyInputs, ctx: &StudyComputeContext<'_>| {
         let outputs = run_indicator(&compute_indicator, bars, Some(&strip_length(&compute_inputs, values)), ctx)?;
         let style = IndicatorSeriesStyle { color: compute_color.clone(), ..IndicatorSeriesStyle::default() };
         Ok(StudyComputeResult::Series(indicator_series(&compute_indicator, &outputs, bars.len(), &style).series))
     });
-    handle.aliases = indicator.aliases.clone();
-    handle.keywords = indicator.keywords.clone();
+    handle.aliases.clone_from(&indicator.aliases);
+    handle.keywords.clone_from(&indicator.keywords);
     handle.defaults = defaults;
     handle.inputs = Some(inputs.clone());
     if let Some(short_title) = indicator.short_title.clone().filter(|title| !title.is_empty()) {
         handle.short_title = Some(short_title.clone());
         handle.label = Some(short_title);
     }
-    handle.depends_on = indicator.depends_on.clone();
+    handle.depends_on.clone_from(&indicator.depends_on);
     handle.range = indicator.range;
     handle.levels = levels.iter().map(to_pane_level).collect();
     if let Some(StudyPrecision::Decimals(precision)) = indicator.precision {

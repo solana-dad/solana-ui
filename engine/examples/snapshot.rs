@@ -81,9 +81,9 @@ async fn main() -> Result<(), String> {
     );
     let t = book.settle();
     read(&http, &mut book, t.wanted).await?;
-    let config = Address::new_from_array(dad_desktop_engine::dad_wire::consts::CONFIG_PDA);
-    let program_data = Address::new_from_array(dad_desktop_engine::dad_wire::consts::PROGRAM_DATA);
-    read(&http, &mut book, vec![config, dad_desktop_engine::dad_token::address::RENT_SYSVAR]).await?;
+    let config = Address::new_from_array(dad_wire::consts::CONFIG_PDA);
+    let program_data = Address::new_from_array(dad_wire::consts::PROGRAM_DATA);
+    read(&http, &mut book, vec![config, dad_token::address::RENT_SYSVAR]).await?;
     let program_bytes = http.account_len(&program_data).await?.and_then(|n| u32::try_from(n).ok());
     book.read_deploy(program_bytes);
     println!("deploy: {}", if book.deploy.is_some() { "read" } else { "not read" });
@@ -136,10 +136,10 @@ async fn main() -> Result<(), String> {
         built.compute_units
     );
     // What the signing device reads in the bytes, and would show the trader.
-    match dad_desktop_engine::dad_vault::sign::inspect(
+    match dad_vault::sign::inspect(
         &user.to_bytes(),
         &built.wire,
-        &dad_desktop_engine::dad_vault::Policy::default(),
+        &dad_vault::Policy::default(),
     ) {
         Ok(s) => println!("device: {s:?}"),
         Err(e) => println!("device refuses: {e}"),

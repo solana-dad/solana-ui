@@ -277,7 +277,7 @@ impl Desk {
             self.remember(Recent {
                 id: mint.to_string(),
                 perp: false,
-                name: name.clone(),
+                name,
                 symbol: symbol.clone(),
             });
         }
@@ -910,6 +910,23 @@ impl Desk {
         }
         let cell = |w: f32| div().w(px(w)).flex_none().text_right().whitespace_nowrap();
         let (hover, text) = (p.hover, p.text);
+        // A button of the row's end, seen while the pointer is on the row.
+        let action = |id: (&'static str, usize), icon: &'static str, tip: &'static str| {
+            div()
+                .id(id)
+                .flex_none()
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .opacity(0.)
+                .group_hover("feed-row", |s| s.opacity(1.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .tip(tip)
+                .child(ui::icon(icon).size(px(12.)).text_color(p.muted))
+        };
         h_flex()
             .id(("trade", i))
             .group("feed-row")
@@ -983,40 +1000,8 @@ impl Desk {
                     .gap(px(6.))
                     .items_center()
                     .child(div().flex_1())
-                    .child(
-                        div()
-                            .id(("trader", i))
-                            .flex_none()
-                            .size(px(20.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(5.))
-                            .opacity(0.)
-                            .group_hover("feed-row", |s| s.opacity(1.))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .tip("Open the wallet")
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_wallet(wallet.clone(), cx)))
-                            .child(ui::icon("wallet").size(px(12.)).text_color(p.muted)),
-                    )
-                    .child(
-                        div()
-                            .id(("tx", i))
-                            .flex_none()
-                            .size(px(20.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(5.))
-                            .opacity(0.)
-                            .group_hover("feed-row", |s| s.opacity(1.))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .tip("Open the transaction on Solscan")
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                            .child(ui::icon("external-link").size(px(12.)).text_color(p.muted)),
-                    )
+                    .child(action(("trader", i), "wallet", "Open the wallet").on_click(cx.listener(move |this, _, _, cx| this.open_wallet(wallet.clone(), cx))))
+                    .child(action(("tx", i), "external-link", "Open the transaction on Solscan").on_click(move |_, _, cx| cx.open_url(&url)))
                     .child(flags)
                     .child(trader_dot(&t.signer, own, p))
                     .child(

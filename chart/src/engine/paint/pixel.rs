@@ -217,12 +217,6 @@ pub fn crisp_v_line(s: &mut BitmapSpace<'_, '_>, x: f64, y1: f64, y2: f64, css_w
     fill_device_rect(s, r);
 }
 
-/// Fill a crisp horizontal line with the current fill style.
-pub fn crisp_h_line(s: &mut BitmapSpace<'_, '_>, y: f64, x1: f64, x2: f64, css_width: f64) {
-    let r = h_line_rect(s, y, x1, x2, css_width);
-    fill_device_rect(s, r);
-}
-
 /// Fill a crisp, optionally dashed, horizontal line with the current fill
 /// style. `dash` alternates on/off lengths in CSS pixels, scaled to whole
 /// device pixels; dashes are filled rectangles because canvas stroke dashing

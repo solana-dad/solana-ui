@@ -655,12 +655,6 @@ pub fn paint_legend_model(ctx: &mut Canvas<'_>, v: &FinanceView<'_>, model: &mut
     ctx.restore();
 }
 
-/// Paint the legend into an export the whole scene was just repainted into
-/// (`ChartRenderer.snapshot()`). The TypeScript painted it only while a DOM
-/// legend replaced the canvas one; here the scene always paints the legend,
-/// so the export already carries it and there is nothing to add.
-pub fn paint_legend_for_export(_ctx: &mut Canvas<'_>, _v: &FinanceView<'_>) {}
-
 #[cfg(test)]
 mod tests {
     //! The model, market-status and canvas cases of the upstream

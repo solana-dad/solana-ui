@@ -285,7 +285,7 @@ pub fn carousel(
                 }
             });
             window.on_mouse_event({
-                let (g, hitbox) = (g.clone(), hitbox.clone());
+                let (g, hitbox) = (g.clone(), hitbox);
                 move |e: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && e.button == MouseButton::Left && hitbox.is_hovered(window) {
                         g.update(cx, |g, _| g.press(axis, e.position));

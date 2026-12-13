@@ -13,23 +13,6 @@
 
 use crate::chart::Chart;
 
-/// `max-width: 320px`.
-pub const CANVAS_TOOLTIP_MAX_WIDTH: f64 = 320.;
-/// `padding: 5px 8px` (vertical).
-pub const CANVAS_TOOLTIP_PADDING_Y: f64 = 5.;
-/// `padding: 5px 8px` (horizontal).
-pub const CANVAS_TOOLTIP_PADDING_X: f64 = 8.;
-/// `border-radius: var(--raze-radius-sm, 4px)`.
-pub const CANVAS_TOOLTIP_RADIUS: f64 = 4.;
-/// `font-size: 12px`.
-pub const CANVAS_TOOLTIP_FONT_SIZE: f64 = 12.;
-/// `line-height: 1.35`; lines break at `\n` (`white-space: pre-line`).
-pub const CANVAS_TOOLTIP_LINE_HEIGHT: f64 = 1.35;
-/// `background: var(--raze-tooltip-background, #e0e3eb)`.
-pub const CANVAS_TOOLTIP_BACKGROUND: &str = "#e0e3eb";
-/// `color: var(--raze-tooltip-text, #131722)`.
-pub const CANVAS_TOOLTIP_TEXT: &str = "#131722";
-
 /// The tooltip to show: `text` (lines separated by `\n`) for the target at
 /// canvas point (`x`, `y`).
 #[derive(Debug, Clone, PartialEq)]

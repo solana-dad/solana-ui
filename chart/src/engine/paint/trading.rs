@@ -320,7 +320,7 @@ mod tests {
 
         // Selected, the line is thicker.
         let thin = em.rects().into_iter().find(|(r, c, _)| r.w > 600. && same_rgb(*c, rgb("#f23645"))).is_some();
-        world.selected_trading_line_id = Some(id.clone());
+        world.selected_trading_line_id = Some(id);
         let selected = paint(&mut world);
         let heights = |em: &Em| {
             em.fills()

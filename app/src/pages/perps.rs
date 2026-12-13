@@ -184,7 +184,7 @@ impl Desk {
                 &venue,
                 &p,
                 pick(cx, |this, v: &Option<String>, _, cx| {
-                    this.perps.venue = v.clone();
+                    this.perps.venue.clone_from(v);
                     cx.notify();
                 }),
             )
@@ -513,7 +513,7 @@ impl Desk {
 
         // The chart, in the market's unit.
         if self.perps.chart.is_none() {
-            let (market, sym) = (id.to_string(), symbol.clone());
+            let (market, sym) = (id.to_string(), symbol);
             self.perps.chart = Some(cx.new(|cx| ChartView::new(market, Some("perp"), sym, "5", cx)));
         }
         // Kept as drawn till it changes: the page drawn again leaves it be.
@@ -568,7 +568,7 @@ impl Desk {
         let unit = m.map_or("", |m| m.market.unit.as_str());
         let about = match m.and_then(|m| m.market.venue.as_deref()) {
             Some(venue) => format!("{symbol} · {}", fmt::capitalize(venue)),
-            None => symbol.clone(),
+            None => symbol,
         };
         (name, asset, price.map(|v| fmt::market_price(v, unit)), about)
     }
@@ -586,7 +586,7 @@ impl Desk {
         let Answer::Market(m) = &*held else { return Empty.into_any_element() };
         let p = cx.pal();
         let q = Query::Trades {
-            market: Some(id.clone()),
+            market: Some(id),
             wallet: None,
             kind: Some("perp"),
             limit: 60,

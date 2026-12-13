@@ -36,7 +36,7 @@ pub enum Badge {
 }
 
 /// The pill: a dot tinted by how well it goes, and a word.
-pub fn pill(color: Hsla, word: String, about: String, p: &Palette) -> Stateful<gpui_kit::Div> {
+pub fn pill(color: Hsla, word: String, about: String, p: &Palette) -> Stateful<Div> {
     h_flex()
         .id("badge")
         .w(px(WIDTH))

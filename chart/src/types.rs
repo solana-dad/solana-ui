@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::drawings::types::string_enum;
+
 /// A resolution as TradingView writes it: `"1S"`, `"1"`, `"60"`, `"1D"`,
 /// `"1W"`, `"1M"` (see [`crate::util::resolution`]).
 pub type ResolutionString = String;
@@ -143,41 +145,7 @@ impl Default for LibrarySymbolInfo {
     }
 }
 
-macro_rules! names {
-    ($(#[$m:meta])* $name:ident { $($v:ident = $s:literal),+ $(,)? }) => {
-        $(#[$m])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-        pub enum $name {
-            $(#[serde(rename = $s)] $v),+
-        }
-
-        impl $name {
-            pub const ALL: &'static [$name] = &[$($name::$v),+];
-
-            /// The name as TradingView writes it.
-            pub fn as_str(self) -> &'static str {
-                match self {
-                    $($name::$v => $s),+
-                }
-            }
-
-            pub fn parse(s: &str) -> Option<$name> {
-                match s {
-                    $($s => Some($name::$v),)+
-                    _ => None,
-                }
-            }
-        }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(self.as_str())
-            }
-        }
-    };
-}
-
-names! {
+string_enum! {
     /// The main series' style.
     ChartStyleName {
         Candles = "candles",
@@ -191,7 +159,7 @@ names! {
     }
 }
 
-names! {
+string_enum! {
     /// Where the volume paints.
     VolumeMode {
         Overlay = "overlay",
@@ -200,7 +168,7 @@ names! {
     }
 }
 
-names! {
+string_enum! {
     /// The left toolbar's tools: the cursor, and every drawing kind.
     SidebarToolId {
         Cursor = "cursor",
@@ -216,14 +184,14 @@ names! {
     }
 }
 
-names! {
+string_enum! {
     ThemeName {
         Light = "light",
         Dark = "dark",
     }
 }
 
-// The enums come out of `names!`, which has no `#[default]` slot.
+// The enums come out of `string_enum!`, which has no `#[default]` slot.
 #[allow(clippy::derivable_impls)]
 impl Default for ChartStyleName {
     fn default() -> ChartStyleName {

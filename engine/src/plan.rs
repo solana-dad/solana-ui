@@ -578,10 +578,10 @@ mod tests {
             Some(Duration::from_secs(1)),
         );
         assert_eq!(r, Refusal::Wait(Duration::from_millis(340)));
-        let t0 = tokio::time::Instant::now();
+        let t0 = Instant::now();
         let _slot = plan.admit("getMarket").await.unwrap();
         assert!(t0.elapsed() >= Duration::from_millis(340), "the whole lane waits");
-        let t1 = tokio::time::Instant::now();
+        let t1 = Instant::now();
         let _other = plan.admit("getMultipleAccounts").await.unwrap();
         assert_eq!(t1.elapsed(), Duration::ZERO, "another lane does not");
     }

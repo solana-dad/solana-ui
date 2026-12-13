@@ -933,11 +933,7 @@ Click to pause it there"
     ) -> AnyElement {
         let facts = self.facts(&r.id, r.token.as_ref());
         let (name, symbol) = (facts.name, facts.symbol);
-        let (title, sub) = if symbol.is_empty() {
-            (name.clone(), None)
-        } else {
-            (symbol.clone(), (name != symbol).then(|| name.clone()))
-        };
+        let (title, sub) = titled(name.clone(), symbol);
         let when = when(r);
         let age = fmt::now_ms() - when;
         let fresh = age < FRESH_MS && col.list != BoardList::Migrating;
@@ -945,51 +941,12 @@ Click to pause it there"
         let (vol, trades) = traded(r, col.window);
         let liq = r.state.as_ref().and_then(|s| s.liquidity_usd);
         let mc = mcap(&self.engine, r);
-        let meta = self.links_of(r);
 
         // The token's own links, always there, by its age.
-        let mut socials = h_flex().flex_none().gap(px(1.)).my(px(-4.));
-        if let Some(m) = &meta {
-            for (id, icon, url) in [("x", "brand-x", &m.twitter), ("web", "globe", &m.website), ("tg", "send", &m.telegram)] {
-                if let Some(url) = url {
-                    socials = socials.child(open_button(id, icon, url.clone(), url.clone(), p));
-                }
-            }
-        }
+        let socials = socials(self.links_of(r).as_ref(), p);
 
         // The address's, under the pointer only.
-        let mint = r.id.clone();
-        let links = h_flex()
-            .flex_none()
-            .gap(px(2.))
-            .opacity(0.)
-            .group_hover(ROW, |s| s.opacity(1.))
-            .child(copy_button(&mint, p))
-            .child(open_button(
-                "find",
-                "search",
-                "Search the address on X",
-                format!("https://x.com/search?q={}", r.id),
-                p,
-            ));
-        let names = h_flex()
-            .min_w_0()
-            .gap(px(6.))
-            .items_center()
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(px(140.))
-                    .truncate()
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text)
-                    .child(title),
-            )
-            .when_some(sub, |d, s| {
-                d.child(div().min_w_0().truncate().text_size(px(12.5)).text_color(p.muted).child(s))
-            })
-            .child(links);
+        let names = names(title, sub, address_buttons(&r.id, ROW, p), p);
 
         let traded = vol.is_some() || trades.is_some();
         let figures = h_flex()
@@ -1193,6 +1150,62 @@ pub(crate) fn copy_button(mint: &str, p: &Palette) -> Stateful<Div> {
             cx.stop_propagation();
             ui::copy(mark.clone(), mint.clone(), window, cx);
         })
+}
+
+/// A token's title and the line under it: its symbol over its name, or its
+/// name alone where it has no symbol or the two are the same.
+pub(crate) fn titled(name: String, symbol: String) -> (String, Option<String>) {
+    if symbol.is_empty() {
+        (name, None)
+    } else {
+        let sub = (name != symbol).then_some(name);
+        (symbol, sub)
+    }
+}
+
+/// A token's own links, as its metadata names them: X, its site, Telegram.
+pub(crate) fn socials(links: Option<&Links>, p: &Palette) -> Div {
+    let mut socials = h_flex().flex_none().gap(px(1.)).my(px(-4.));
+    if let Some(m) = links {
+        for (id, icon, url) in [("x", "brand-x", &m.twitter), ("web", "globe", &m.website), ("tg", "send", &m.telegram)] {
+            if let Some(url) = url {
+                socials = socials.child(open_button(id, icon, url.clone(), url.clone(), p));
+            }
+        }
+    }
+    socials
+}
+
+/// A row's address buttons, copy and search on X, seen while the pointer
+/// is over the row of group `row`.
+pub(crate) fn address_buttons(mint: &str, row: &'static str, p: &Palette) -> Div {
+    h_flex()
+        .flex_none()
+        .gap(px(2.))
+        .opacity(0.)
+        .group_hover(row, |s| s.opacity(1.))
+        .child(copy_button(mint, p))
+        .child(open_button("find", "search", "Search the address on X", format!("https://x.com/search?q={mint}"), p))
+}
+
+/// A row's names: its title, the line under it, then `address`.
+pub(crate) fn names(title: String, sub: Option<String>, address: Div, p: &Palette) -> Div {
+    h_flex()
+        .min_w_0()
+        .gap(px(6.))
+        .items_center()
+        .child(
+            div()
+                .flex_none()
+                .max_w(px(140.))
+                .truncate()
+                .text_size(px(13.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text)
+                .child(title),
+        )
+        .when_some(sub, |d, s| d.child(div().min_w_0().truncate().text_size(px(12.5)).text_color(p.muted).child(s)))
+        .child(address)
 }
 
 /// A row's link: opened in the browser, the row left alone.

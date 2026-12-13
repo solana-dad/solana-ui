@@ -128,47 +128,13 @@ impl Desk {
                 fmt::short_str(&s.wallet)
             )
         };
-        let mut sheet = v_flex()
-            .w(px(if n > 1 { 400. } else { 360. }))
-            .p(px(20.))
-            .gap(px(4.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(p.border_strong)
-            .bg(p.overlay)
-            .shadow(vec![BoxShadow {
-                color: hsla(0., 0., 0., if p.dark { 0.45 } else { 0.12 }),
-                offset: point(px(0.), px(8.)),
-                blur_radius: px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .text_size(px(13.))
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .pb(px(8.))
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(ui::icon("shield-check").size(px(16.)).text_color(p.accent))
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child(match (n > 1, perp.is_some()) {
-                                        (true, true) => format!("Review · {n} perp orders"),
-                                        (true, false) => format!("Review · {n} swaps"),
-                                        (false, true) => "Review · perp order".into(),
-                                        (false, false) => "Review".into(),
-                                    }),
-                            ),
-                    )
-                    .child(countdown(left, &p)),
-            );
+        let title = match (n > 1, perp.is_some()) {
+            (true, true) => format!("Review · {n} perp orders"),
+            (true, false) => format!("Review · {n} swaps"),
+            (false, true) => "Review · perp order".into(),
+            (false, false) => "Review".into(),
+        };
+        let mut sheet = review_sheet(if n > 1 { 400. } else { 360. }, title, left, &p);
         if let Some(o) = &perp {
             sheet = self.perp_rows(sheet, swaps, o, &pay, &pay_tip, &row);
         } else if alike {
@@ -284,22 +250,7 @@ impl Desk {
                             })),
                     ),
             );
-        // Pinned to the window's corner: the desk is not a flex box, and an
-        // absolute child without insets sits where the flow would put it,
-        // under the page, out of the window.
-        div()
-            .id("review-scrim")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .bg(hsla(0., 0., 0., if p.dark { 0.35 } else { 0.19 }))
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(sheet)
-            .into_any_element()
+        review_scrim(sheet, &p)
     }
 
     /// A perp order's rows: its venue instruction as the device read it.
@@ -385,6 +336,55 @@ impl Desk {
         }
         sheet
     }
+}
+
+/// **A review's sheet**, `width` wide: its title by the shield, and the
+/// seconds left to decide ([`countdown`]); its rows go in after.
+pub(crate) fn review_sheet(width: f32, title: impl Into<SharedString>, left: u64, p: &crate::theme::Palette) -> Div {
+    v_flex()
+        .w(px(width))
+        .p(px(20.))
+        .gap(px(4.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(p.border_strong)
+        .bg(p.overlay)
+        .shadow(ui::dialog_shadow(p))
+        .text_size(px(13.))
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .pb(px(8.))
+                .child(
+                    h_flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(ui::icon("shield-check").size(px(16.)).text_color(p.accent))
+                        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.into())),
+                )
+                .child(countdown(left, p)),
+        )
+}
+
+/// A review's sheet over the window, the desk dimmed under it. Pinned to
+/// the window's corner: the desk is not a flex box, and an absolute child
+/// without insets sits where the flow would put it, under the page, out
+/// of the window.
+pub(crate) fn review_scrim(sheet: Div, p: &crate::theme::Palette) -> AnyElement {
+    div()
+        .id("review-scrim")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .bg(hsla(0., 0., 0., if p.dark { 0.35 } else { 0.19 }))
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(sheet)
+        .into_any_element()
 }
 
 /// How long the review stays open: a clock and the seconds left, in the

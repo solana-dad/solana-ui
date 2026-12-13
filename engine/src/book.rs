@@ -288,11 +288,6 @@ impl Book {
         self.settle()
     }
 
-    /// One account, as [`Book::set_accounts`].
-    pub fn set_account(&mut self, key: Address, a: Account) -> Touched {
-        self.set_accounts([(key, a)])
-    }
-
     /// Every account the book holds, for a refresh.
     pub fn account_keys(&self) -> Vec<Address> {
         self.accounts.keys().copied().collect()

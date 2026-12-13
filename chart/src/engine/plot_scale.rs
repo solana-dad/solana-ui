@@ -13,35 +13,8 @@ use crate::types::{Bar, LibrarySymbolInfo};
 use crate::util::format::{
     decimals_from_pricescale, format_compact_price, format_price_fixed, PriceFormatFn, MAX_PRICE_DECIMALS,
 };
-use crate::util::resolution::parse_resolution;
 
 pub const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-const SEC: f64 = 1000.;
-const MIN_MS: f64 = 60_000.;
-const HR: f64 = 3_600_000.;
-const DAY_MS: f64 = 86_400_000.;
-pub const NICE_TIME_STEPS: [f64; 19] = [
-    SEC,
-    5. * SEC,
-    15. * SEC,
-    30. * SEC,
-    MIN_MS,
-    5. * MIN_MS,
-    15. * MIN_MS,
-    30. * MIN_MS,
-    HR,
-    2. * HR,
-    3. * HR,
-    6. * HR,
-    12. * HR,
-    DAY_MS,
-    7. * DAY_MS,
-    14. * DAY_MS,
-    30. * DAY_MS,
-    90. * DAY_MS,
-    365. * DAY_MS,
-];
 
 /// How a scale that belongs to a chart prints prices: the chart's formatter
 /// and the symbol's tick. The TypeScript reads them off the `context` a
@@ -675,52 +648,11 @@ pub fn compute_price_ticks(s: &PlotScale) -> Vec<f64> {
     price_grid(s, None).ticks
 }
 
-/// Tick prices with their labels, all in the axis' shared precision.
-pub fn compute_price_tick_marks(s: &PlotScale) -> Vec<PriceTickMark> {
-    let (pricescale, _) = symbol_tick(s, None);
-    price_grid(s, None)
-        .ticks
-        .into_iter()
-        .map(|price| PriceTickMark { price, label: format_axis_price(s, price, pricescale) })
-        .collect()
-}
-
 /// A time-axis tick: the bar index and its time (ms).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimeTick {
     pub index: usize,
     pub time: f64,
-}
-
-pub fn compute_time_ticks(bars: &[Bar], s: &PlotScale) -> Vec<TimeTick> {
-    if bars.is_empty() {
-        return Vec::new();
-    }
-    let IndexRange { from, to } = s.visible_range;
-    let start = from.floor().max(0.);
-    let end = to.ceil().min((bars.len() - 1) as f64);
-    if end < start {
-        return Vec::new();
-    }
-    let (start, end) = (start as usize, end as usize);
-    let target = (s.plot_w / 110.).floor().max(2.);
-    let span_ms = (bars[end].time - bars[start].time).max(1.);
-    let step = NICE_TIME_STEPS
-        .iter()
-        .copied()
-        .find(|t| span_ms / t <= target)
-        .unwrap_or(NICE_TIME_STEPS[NICE_TIME_STEPS.len() - 1]);
-
-    let mut ticks = Vec::new();
-    let mut last_bucket: Option<f64> = None;
-    for (i, bar) in bars.iter().enumerate().take(end + 1).skip(start) {
-        let bucket = (bar.time / step).floor();
-        if last_bucket != Some(bucket) {
-            ticks.push(TimeTick { index: i, time: bar.time });
-            last_bucket = Some(bucket);
-        }
-    }
-    ticks
 }
 
 fn utc(ms: f64) -> chrono::DateTime<Utc> {
@@ -762,15 +694,6 @@ pub fn format_crosshair_time(ms: f64, kind: &str) -> String {
     }
 }
 
-/// The kind of a resolution (`seconds`, `minutes`, `hours`, …); `minutes`
-/// for one that does not parse (the TypeScript throws).
-pub fn resolution_kind(res: &str) -> &'static str {
-    match parse_resolution(res) {
-        Ok(p) => p.kind.as_str(),
-        Err(_) => "minutes",
-    }
-}
-
 /// Result of [`auto_fit_price_range`]: display-space bounds for the scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PriceFit {
@@ -784,12 +707,6 @@ pub struct PriceFit {
 }
 
 static WARNED_LOG_FALLBACK: AtomicBool = AtomicBool::new(false);
-
-/// Whether the log scale fell back to linear at least once (the TypeScript
-/// warns on the console once; the host may say it).
-pub fn log_fallback_warned() -> bool {
-    WARNED_LOG_FALLBACK.load(Ordering::Relaxed)
-}
 
 /// First finite, non-zero close in the visible range: the 0 % line of percent mode.
 fn percent_base(bars: &[Bar], start: usize, end: usize) -> f64 {
