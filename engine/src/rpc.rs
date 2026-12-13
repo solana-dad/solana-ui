@@ -487,7 +487,7 @@ impl Http {
                 if a.data.1 != "base64" { return None; }
                 Some((a.owner.as_deref()?.parse().ok()?, base64::engine::general_purpose::STANDARD.decode(&a.data.0).ok()?))
             };
-            for (m, pair) in chunk.iter().zip(r.value.chunks_exact(2)) {
+            for (m, pair) in chunk.iter().zip(r.value.as_chunks::<2>().0) {
                 let Some((owner, bytes)) = decode(&pair[0]) else { continue };
                 let metadata = decode(&pair[1]);
                 let raw = metadata.as_ref().map(|(owner, data)| (*owner, data.as_slice()));

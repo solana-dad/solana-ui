@@ -1010,6 +1010,34 @@ pub fn allocation_view(slices: &[Slice], p: &Palette) -> Div {
     v_flex().gap(px(10.)).child(bar).child(legend)
 }
 
+/// A dialog's shadow: the one floating layer that casts one, and weakly.
+fn dialog_shadow(p: &Palette) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: hsla(0., 0., 0., if p.dark { 0.50 } else { 0.14 }),
+        offset: point(px(0.), px(16.)),
+        blur_radius: px(48.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
+/// Rows still coming: the shape of a table's row (a face, two lines, the
+/// figures at the right) in gray bars.
+fn skeleton_rows(id: &'static str, n: usize, p: &Palette) -> Div {
+    v_flex().children((0..n).map(|k| {
+        h_flex()
+            .id((id, k))
+            .h(px(52.))
+            .px(px(12.))
+            .gap(px(12.))
+            .items_center()
+            .child(ui::skeleton(32., 32., p).rounded(px(32. * 0.26)))
+            .child(v_flex().flex_1().gap(px(7.)).child(ui::skeleton(120., 10., p)).child(ui::skeleton(72., 8., p)))
+            .child(ui::skeleton(64., 10., p))
+            .child(ui::skeleton(80., 10., p))
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1041,32 +1069,4 @@ mod tests {
         assert!((spot_pnl_sol(&trades, 10) - 1.).abs() < 1e-9);
         assert_eq!(spot_pnl_sol(&[], 10), 0.);
     }
-}
-
-/// A dialog's shadow: the one floating layer that casts one, and weakly.
-fn dialog_shadow(p: &Palette) -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: hsla(0., 0., 0., if p.dark { 0.50 } else { 0.14 }),
-        offset: point(px(0.), px(16.)),
-        blur_radius: px(48.),
-        spread_radius: px(0.),
-        inset: false,
-    }]
-}
-
-/// Rows still coming: the shape of a table's row (a face, two lines, the
-/// figures at the right) in gray bars.
-fn skeleton_rows(id: &'static str, n: usize, p: &Palette) -> Div {
-    v_flex().children((0..n).map(|k| {
-        h_flex()
-            .id((id, k))
-            .h(px(52.))
-            .px(px(12.))
-            .gap(px(12.))
-            .items_center()
-            .child(ui::skeleton(32., 32., p).rounded(px(32. * 0.26)))
-            .child(v_flex().flex_1().gap(px(7.)).child(ui::skeleton(120., 10., p)).child(ui::skeleton(72., 8., p)))
-            .child(ui::skeleton(64., 10., p))
-            .child(ui::skeleton(80., 10., p))
-    }))
 }

@@ -746,8 +746,7 @@ mod tests {
         let ix = tx
             .instructions
             .iter()
-            .filter(|ix| PerpVenue::of(&tx.keys[ix.program]).is_some())
-            .last()
+            .rfind(|ix| PerpVenue::of(&tx.keys[ix.program]).is_some())
             .unwrap();
         let at = ix.accounts.as_ptr() as usize - b.wire.as_ptr() as usize + j;
         // Not a program, not the account there now, not a token account the
