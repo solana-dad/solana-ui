@@ -77,6 +77,11 @@ const HUBS: [(&str, &str, &[&str]); 3] = [
     ("USDT", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", &["usdt", "tether", "tether usd"]),
 ];
 
+/// The hub this mint is: `Some("USDC")` for USDC's own mint.
+pub fn hub_of(mint: &str) -> Option<&'static str> {
+    HUBS.iter().find(|(_, hub, _)| mint == *hub).map(|(label, _, _)| *label)
+}
+
 /// The hub a token claims to be by its symbol or name when its mint is not
 /// that hub's: `Some("SOL")` for a token called SOL, wSOL or Solana that is
 /// not wSOL. Copies of SOL and the stablecoins, logo included, are a common
@@ -127,5 +132,13 @@ mod tests {
         assert_eq!(imitates(&USDT.to_string(), "USDT", "USDT"), None);
         assert_eq!(imitates(copy, "Solana Kitten", "SOLKIT"), None);
         assert_eq!(imitates(copy, "Jupiter", "JUP"), None);
+    }
+
+    #[test]
+    fn the_hubs_are_known_by_their_mints() {
+        assert_eq!(hub_of(&WSOL.to_string()), Some("SOL"));
+        assert_eq!(hub_of(&USDC.to_string()), Some("USDC"));
+        assert_eq!(hub_of(&USDT.to_string()), Some("USDT"));
+        assert_eq!(hub_of("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"), None);
     }
 }

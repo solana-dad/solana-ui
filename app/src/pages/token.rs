@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dad_desktop_engine::api::{Answer, Market, Row, Trade, TraderAgg};
-use dad_desktop_engine::{imitates, Address, Engine, Link, Query, Snapshot, Tape};
+use dad_desktop_engine::{hub_of, imitates, Address, Engine, Link, Query, Snapshot, Tape};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit::component::input::Input;
@@ -281,7 +281,10 @@ impl Desk {
                 symbol: symbol.clone(),
             });
         }
-        if self.token.chart.is_none() && m.is_some() {
+        // SOL, USDC and USDT are the quote side of every market: the server
+        // keeps no candles of their own.
+        let hub = hub_of(mint);
+        if self.token.chart.is_none() && m.is_some() && hub.is_none() {
             let young = deploy.as_ref().is_some_and(|d| fmt::now_ms() - d.time < 30 * 60_000);
             let (market, sym) = (mint.to_string(), symbol.clone());
             let res = if young { "1S" } else { "1" };
@@ -297,9 +300,19 @@ impl Desk {
             .min_h(px(300.))
             .border_b_1()
             .border_color(p.border)
-            .child(match &self.token.chart {
-                Some(view) => view.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
-                None => v_flex()
+            .child(match (&self.token.chart, hub) {
+                (_, Some(hub)) => v_flex()
+                    .size_full()
+                    .justify_center()
+                    .child(ui::empty(
+                        "chart-candlestick",
+                        format!("{hub} has no chart of its own"),
+                        format!("{hub} is the other side of every market: its moves are on each token's chart."),
+                        &p,
+                    ))
+                    .into_any_element(),
+                (Some(view), None) => view.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
+                (None, None) => v_flex()
                     .size_full()
                     .items_center()
                     .justify_center()
