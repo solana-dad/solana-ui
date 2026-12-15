@@ -804,14 +804,15 @@ async fn socket(
         // Another server or key ends the try, the connection or the wait:
         // the new one is asked at once.
         let connected = tokio::select! {
-            r = tokio_tungstenite::connect_async(url.as_str()) => r,
+            r = tokio::time::timeout(SOCKET_CONNECT_WITHIN, tokio_tungstenite::connect_async(url.as_str())) => r,
             _ = relinked(&mut endpoint_rx, &endpoint) => continue,
         };
         let ours = |shared: &Shared| shared.plan.epoch() == epoch;
         // Refused for the plan (the key, its connections, its quota): asked
         // again only after a recheck's wait.
         let (why, plan) = match connected {
-            Ok((ws, _)) => {
+            Err(_) => (format!("connect: no answer in {} s", SOCKET_CONNECT_WITHIN.as_secs()), false),
+            Ok(Ok((ws, _))) => {
                 backoff = Duration::from_millis(500);
                 shared.plan.socket_open();
                 let why = tokio::select! {
@@ -823,12 +824,12 @@ async fn socket(
                 let plan = ours(&shared) && shared.plan.socket_refused(None, &why);
                 (why, plan)
             }
-            Err(WsError::Http(resp)) => {
+            Ok(Err(WsError::Http(resp))) => {
                 let status = resp.status().as_u16();
                 let plan = ours(&shared) && shared.plan.socket_refused(Some(status), "");
                 (format!("connect: HTTP {status}"), plan)
             }
-            Err(e) => (format!("connect: {e}"), false),
+            Ok(Err(e)) => (format!("connect: {e}"), false),
         };
         {
             let mut book = shared.book.write().unwrap();
@@ -853,6 +854,12 @@ async fn socket(
         }
     }
 }
+
+/// How long the socket may take to open.
+const SOCKET_CONNECT_WITHIN: Duration = Duration::from_secs(10);
+/// How long a socket may stay silent, a ping unanswered, before it is
+/// taken for dead: four pings.
+const SOCKET_SILENT_WITHIN: Duration = Duration::from_secs(20);
 
 /// Until the connection names another server or key than `at`.
 async fn relinked(endpoint_rx: &mut watch::Receiver<Endpoint>, at: &Endpoint) {
@@ -992,9 +999,11 @@ where
     // The first ping goes at once, so the badge has a number early.
     let mut ping = tokio::time::interval(Duration::from_secs(5));
     let mut pinged: Option<Instant> = None;
+    let mut heard = Instant::now();
     loop {
         tokio::select! {
             msg = stream.next() => {
+                heard = Instant::now();
                 let text = match msg {
                     None => return "closed".into(),
                     Some(Err(e)) => return format!("read: {e}"),
@@ -1200,6 +1209,13 @@ where
             }
             _ = ping.tick() => {
                 let at = Instant::now();
+                // A pong owed and nothing else heard for this long: the
+                // connection died on the way (a network change, a lost NAT
+                // entry) without a close. Asked again, the book from fresh
+                // snapshots, rather than shown live while nothing comes.
+                if pinged.is_some() && heard.elapsed() >= SOCKET_SILENT_WITHIN {
+                    return format!("no answer in {} s", SOCKET_SILENT_WITHIN.as_secs());
+                }
                 if let Err(e) = sink.send(Message::Ping(Vec::new().into())).await {
                     return format!("ping: {e}");
                 }

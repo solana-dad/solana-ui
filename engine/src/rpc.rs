@@ -219,6 +219,30 @@ fn error_words(e: &Value) -> String {
     out
 }
 
+/// How long a connection may take to open.
+const CONNECT_WITHIN: Duration = Duration::from_secs(5);
+/// How long a call may take, its answer read whole: a node that stops
+/// answering fails the call, which is asked again, instead of holding it
+/// (and its place among the key's calls in flight) for good.
+const ANSWER_WITHIN: Duration = Duration::from_secs(20);
+/// An idle HTTP/2 connection is pinged this often, and dropped when the ping
+/// is not answered in [`PING_WITHIN`]: a connection that died on the way (a
+/// network change, a lost NAT entry) is not reused.
+const PING_EVERY: Duration = Duration::from_secs(15);
+const PING_WITHIN: Duration = Duration::from_secs(10);
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_WITHIN)
+        .timeout(ANSWER_WITHIN)
+        .http2_keep_alive_interval(PING_EVERY)
+        .http2_keep_alive_timeout(PING_WITHIN)
+        .http2_keep_alive_while_idle(true)
+        .tcp_keepalive(PING_EVERY)
+        .build()
+        .unwrap_or_default()
+}
+
 impl Http {
     /// A client with a plan of its own.
     pub fn new(url: String) -> Http {
@@ -228,7 +252,7 @@ impl Http {
     /// A client that learns into `plan`, and waits on it.
     pub fn with_plan(url: String, plan: Arc<Plan>) -> Http {
         Http {
-            client: reqwest::Client::new(),
+            client: client(),
             url: Arc::new(RwLock::new(Some(url))),
             skip_preflight: Arc::default(),
             mev_protection: Arc::default(),
