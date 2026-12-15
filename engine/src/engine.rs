@@ -1564,6 +1564,16 @@ const RESEND_EVERY: Duration = Duration::from_secs(2);
 /// following leaves the pages most of the budget.
 const FREE_FOLLOW_EVERY: Duration = Duration::from_secs(3);
 
+/// With the tape, a swap's status is asked at every this many looks: a swap
+/// that failed on chain is never on the tape, and would show sent until its
+/// blockhash ended.
+const STATUS_EVERY_LOOKS: u32 = 2;
+
+/// Whether a status is the chain's last word: failed, or confirmed.
+fn settled(st: &crate::rpc::SigStatus) -> bool {
+    st.err.is_some() || matches!(st.confirmation_status.as_deref(), Some("confirmed" | "finalized"))
+}
+
 /// How often a sent transaction is looked at.
 fn follow_every(http: &Http) -> Duration {
     if http.is_free() {
@@ -1764,12 +1774,13 @@ async fn holding<F: std::future::Future>(tape: &TapeLog, t: &Tape, fut: F) -> F:
 /// Follow a sent swap on the wallet's tape, which streams at `processed`:
 /// its trade is its landing (the tape carries the transactions that did not
 /// fail), a `retract` naming it puts it back on its way (its slot lost; it
-/// is sent again, and may come in another slot). No status is asked while
-/// the tape holds: it is sent again every [`RESEND_EVERY`] (on the free
-/// endpoint, which has no tape, its status is asked every
-/// [`FREE_FOLLOW_EVERY`] and it is sent again every other time), and once its
-/// blockhash ends the chain is asked once what became of it: the tape says
-/// nothing of a transaction that failed.
+/// is sent again, and may come in another slot). Until it lands it is sent
+/// again every [`RESEND_EVERY`], and its status is asked at every
+/// [`STATUS_EVERY_LOOKS`]th look: the tape says nothing of a transaction that
+/// failed, so a failure, or a confirmation the tape missed, ends the follow
+/// there. Without the tape (the free endpoint) the status is asked at every
+/// look, every [`FREE_FOLLOW_EVERY`], and the swap sent again every other
+/// one. Once its blockhash ends the chain is asked once what became of it.
 async fn confirm(shared: &Shared, http: &Http, mine: &Tape, mut after: u64, s: &Sent<'_>, tx: &watch::Sender<Progress>) {
     let fail = |why: String| Progress::Failed {
         signature: Some(s.sig.to_string()),
@@ -1817,6 +1828,16 @@ async fn confirm(shared: &Shared, http: &Http, mine: &Tape, mut after: u64, s: &
                     if let Ok(Some(st)) = http.status(s.sig).await {
                         let _ = tx.send(outcome(s.sig, st));
                         return;
+                    }
+                } else if looks.is_multiple_of(STATUS_EVERY_LOOKS) {
+                    // The tape carries what landed, never what failed: a
+                    // swap the chain refused is told by its status, and one
+                    // confirmed the tape missed is done.
+                    if let Ok(Some(st)) = http.status(s.sig).await {
+                        if settled(&st) {
+                            let _ = tx.send(outcome(s.sig, st));
+                            return;
+                        }
                     }
                 }
                 if s.hashed.elapsed() >= HASH_ASKED_AFTER {
@@ -1948,8 +1969,7 @@ async fn send_polled(http: &Http, hashed: Instant, last_valid: u64, signed: Vec<
         every.tick().await;
         looks += 1;
         if let Ok(Some(st)) = http.status(&sig).await {
-            let settled = st.err.is_some() || matches!(st.confirmation_status.as_deref(), Some("confirmed" | "finalized"));
-            if settled {
+            if settled(&st) {
                 let _ = tx.send(outcome(&sig, st));
                 return;
             }
@@ -2057,6 +2077,18 @@ fn outcome(sig: &str, st: crate::rpc::SigStatus) -> Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_or_a_confirmation_is_the_chains_last_word() {
+        let st = |confirmation: &str, err: Option<Value>| crate::rpc::SigStatus {
+            slot: 1,
+            confirmation_status: Some(confirmation.into()),
+            err,
+        };
+        assert!(settled(&st("processed", Some(json!({"InstructionError": [2, {"Custom": 6001}]})))));
+        assert!(settled(&st("confirmed", None)) && settled(&st("finalized", None)));
+        assert!(!settled(&st("processed", None)), "a processed slot may still be dropped");
+    }
 
     #[test]
     fn the_free_endpoint_follows_a_send_slower_and_resends_every_other_look() {
