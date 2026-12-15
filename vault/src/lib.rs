@@ -31,7 +31,7 @@
 //! screen first, every time.
 //!
 //! Moved here from `app/vault` (the Tauri desktop and the extension, which
-//! left solana.dad on 06-10-2026) without its WebAssembly build.
+//! left solana.dad in October 2026) without its WebAssembly build.
 
 pub mod device;
 pub mod error;
