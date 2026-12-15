@@ -1,7 +1,7 @@
 # solana-ui: a desktop trading app for Solana, in Rust (GPUI).
 #
 # Pools, quotes, routes, swap builds and the `swap` program's wire come from
-# the router's crates (solana-dad/router), pinned at one commit (v0.1.0).
+# the router's crates (solana-dad/router), pinned at one commit.
 [workspace]
 resolver = "2"
 members = ["vault", "engine", "chart", "app"]
@@ -16,32 +16,32 @@ publish = false
 dad-desktop-engine = { path = "engine" }
 dad-vault = { path = "vault" }
 dad-chart = { path = "chart" }
-# The router's crates (solana-dad/router), at v0.1.0: the swap program's
-# wire, the token programs, the transaction around a swap, the venues'
-# modules, the pool frames, the route search and the assembler. One
-# implementation, the one the router serves with.
-dad-wire = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-num = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-token = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-tx = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-frame = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-search = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-assembler = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
+# The router's crates (solana-dad/router), at one commit of its main: the
+# swap program's wire, the token programs, the transaction around a swap,
+# the venues' modules, the pool frames, the route search and the assembler.
+# One implementation, the one the router serves with.
+dad-wire = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-num = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-token = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-tx = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-frame = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-search = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-assembler = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
 # The venues the app trades on, each its own module.
-dad-venue-pumpfun = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-pumpswap = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-raydium-v4 = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-raydium-cpmm = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-raydium-clmm = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-raydium-launchlab = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-meteora-dbc = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-meteora-damm-v1 = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-meteora-damm-v2 = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-meteora-dlmm = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-moonit = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-orca-whirlpool = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
-dad-venue-heaven = { git = "https://github.com/solana-dad/router", rev = "0fb7cf7e0ba858ef9f88b1c3d705a53956dc7d1e" }
+dad-venue-pumpfun = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-pumpswap = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-raydium-v4 = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-raydium-cpmm = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-raydium-clmm = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-raydium-launchlab = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-meteora-dbc = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-meteora-damm-v1 = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-meteora-damm-v2 = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-meteora-dlmm = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-moonit = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-orca-whirlpool = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
+dad-venue-heaven = { git = "https://github.com/solana-dad/router", rev = "046037b8ec417cb488a60231cdd99b42c7305a17" }
 
 [profile.release]
 opt-level = 3
