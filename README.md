@@ -56,7 +56,8 @@ System packages for the window:
 Out of the box the app reads solana.dad's **free** endpoint: no key, no
 sign-up. It is HTTP only and allows one call a second per address, so the app
 asks the markets on screen again every few seconds instead of streaming them,
-and the live feeds (the tape, the Tracker) are off. Quotes, swaps, sends and
+routes on each market's deepest pools, and the live feeds (the tape, the
+Tracker) are off. Quotes, swaps, sends and
 every page work; without your own RPC, the holdings list only the tokens of
 the markets you have open.
 

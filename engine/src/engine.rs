@@ -55,7 +55,7 @@ use crate::perp::{PerpAsk, PerpWatch, Placed};
 use crate::plan::{Plan, PlanView, RECHECK};
 use crate::query::{Queries, Query, Snapshot, Tape, TapeLog};
 use crate::route::{route, Ask, NoRoute, Route, ROUTE_MIDDLES};
-use crate::rpc::Http;
+use crate::rpc::{Http, ACCOUNTS_PER_CALL};
 use crate::transfer::SendAsk;
 use crate::wallets::{self, Balances, TOKEN_PROGRAMS};
 use dad_vault::Device;
@@ -167,7 +167,10 @@ pub enum Link {
 /// again whenever a snapshot may have filed a pool with a new middle.
 fn rewatch(shared: &Shared) {
     let mut want = shared.watching.lock().unwrap().clone();
-    {
+    // On the free endpoint every market held is a `getMarket` every few
+    // seconds and its pools' accounts, out of one call a second: the pair
+    // on screen only, routed on its own pools.
+    if !shared.http.is_free() {
         let book = shared.book.read().unwrap();
         for m in want.clone() {
             want.extend(book.middles(&m, ROUTE_MIDDLES));
@@ -886,6 +889,7 @@ async fn polled(
     let mut hub_at: Option<Instant> = None;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut asked: HashMap<Address, Instant> = HashMap::new();
+    let mut last_market: Option<Instant> = None;
     loop {
         tick.tick().await;
         if hub_at.is_none_or(|at| at.elapsed() >= POLL_HUB) {
@@ -894,17 +898,25 @@ async fn polled(
         }
         let watched = watch_rx.borrow_and_update().clone();
         asked.retain(|m, _| watched.contains(m));
-        // One market a second at most, the least recently asked first: the
-        // rest of the budget is the pages'.
-        let due = watched
-            .iter()
-            .filter(|m| asked.get(*m).is_none_or(|at| at.elapsed() >= POLL_MARKET))
-            .min_by_key(|m| asked.get(*m).copied());
+        // One market every POLL_MARKET at most, a new one at once, else the
+        // least recently asked: the rest of the budget is the pool accounts'
+        // and the pages'.
+        let fresh = watched.iter().find(|m| !asked.contains_key(*m));
+        let due = fresh.or_else(|| {
+            if last_market.is_some_and(|at| at.elapsed() < POLL_MARKET) {
+                return None;
+            }
+            watched
+                .iter()
+                .filter(|m| asked.get(*m).is_none_or(|at| at.elapsed() >= POLL_MARKET))
+                .min_by_key(|m| asked.get(*m).copied())
+        });
         if let Some(m) = due.copied() {
             if !asked.contains_key(&m) {
                 set_sync(shared, m, MarketSync::Fetching);
             }
             asked.insert(m, Instant::now());
+            last_market = Some(Instant::now());
             let _ = fetch_tx.send(Fetch::Market(m));
         }
         // A copy: the log's lock is taken inside the watch's by `sweep`.
@@ -1487,21 +1499,26 @@ async fn accounts(shared: Arc<Shared>, http: Http, mut want_rx: mpsc::UnboundedR
                     book.read_deploy(program_bytes);
                     continue;
                 }
+                // A call's worth at a time, each into the book as it comes: on
+                // the free endpoint a round of every account takes a while,
+                // and a refused call costs its own keys only.
                 let keys: Vec<Address> = due.drain().collect();
-                match http.accounts(&keys).await {
-                    Ok(got) => {
-                        let mut book = shared.book.write().unwrap();
-                        let t = book.set_accounts(got);
-                        book.read_deploy(program_bytes);
-                        for k in t.wanted {
-                            if warm.insert(k) {
-                                due.insert(k);
+                for chunk in keys.chunks(ACCOUNTS_PER_CALL) {
+                    match http.accounts(chunk).await {
+                        Ok(got) => {
+                            let mut book = shared.book.write().unwrap();
+                            let t = book.set_accounts(got);
+                            book.read_deploy(program_bytes);
+                            for k in t.wanted {
+                                if warm.insert(k) {
+                                    due.insert(k);
+                                }
                             }
                         }
-                    }
-                    Err(e) => {
-                        set_error(&shared, e);
-                        due.extend(keys);
+                        Err(e) => {
+                            set_error(&shared, e);
+                            due.extend(chunk.iter().copied());
+                        }
                     }
                 }
             }
@@ -1526,6 +1543,24 @@ fn signature_of(wire: &[u8]) -> Option<String> {
 
 /// A swap not on the tape yet is sent again this often.
 const RESEND_EVERY: Duration = Duration::from_secs(2);
+/// On the free endpoint (one call a second, no tape) a sent transaction is
+/// looked at this often, and sent again at every other look: a minute of
+/// following leaves the pages most of the budget.
+const FREE_FOLLOW_EVERY: Duration = Duration::from_secs(3);
+
+/// How often a sent transaction is looked at.
+fn follow_every(http: &Http) -> Duration {
+    if http.is_free() {
+        FREE_FOLLOW_EVERY
+    } else {
+        RESEND_EVERY
+    }
+}
+
+/// Whether the `n`th look (from 1) sends the transaction again.
+fn resends_at(http: &Http, n: u32) -> bool {
+    !http.is_free() || n.is_multiple_of(2)
+}
 /// A blockhash lives 150 blocks, a minute or more: whether it ended is not
 /// asked before this.
 const HASH_ASKED_AFTER: Duration = Duration::from_secs(55);
@@ -1714,7 +1749,9 @@ async fn holding<F: std::future::Future>(tape: &TapeLog, t: &Tape, fut: F) -> F:
 /// its trade is its landing (the tape carries the transactions that did not
 /// fail), a `retract` naming it puts it back on its way (its slot lost; it
 /// is sent again, and may come in another slot). No status is asked while
-/// the tape holds: it is sent again every [`RESEND_EVERY`], and once its
+/// the tape holds: it is sent again every [`RESEND_EVERY`] (on the free
+/// endpoint, which has no tape, its status is asked every
+/// [`FREE_FOLLOW_EVERY`] and it is sent again every other time), and once its
 /// blockhash ends the chain is asked once what became of it: the tape says
 /// nothing of a transaction that failed.
 async fn confirm(shared: &Shared, http: &Http, mine: &Tape, mut after: u64, s: &Sent<'_>, tx: &watch::Sender<Progress>) {
@@ -1723,9 +1760,10 @@ async fn confirm(shared: &Shared, http: &Http, mine: &Tape, mut after: u64, s: &
         why,
     };
     let mut wake = shared.tape.wake();
-    let mut resend = tokio::time::interval(RESEND_EVERY);
+    let mut resend = tokio::time::interval(follow_every(http));
     // Just sent: the first resend is one period away.
     resend.reset();
+    let mut looks = 0u32;
     let mut landed: Option<Instant> = None;
     // The first read before any wait: a trade may be in already.
     let mut tick = false;
@@ -1756,8 +1794,9 @@ async fn confirm(shared: &Shared, http: &Http, mine: &Tape, mut after: u64, s: &
             Some(at) if at.elapsed() >= RETRACT_WINDOW => return,
             Some(_) => {}
             None if tick => {
+                looks += 1;
                 // The plan does not sell the tape: the chain's word, at each
-                // resend.
+                // look.
                 if shared.tape.refusal(mine).is_some() {
                     if let Ok(Some(st)) = http.status(s.sig).await {
                         let _ = tx.send(outcome(s.sig, st));
@@ -1775,7 +1814,9 @@ async fn confirm(shared: &Shared, http: &Http, mine: &Tape, mut after: u64, s: &
                         }
                     }
                 }
-                let _ = http.send(s.wire).await;
+                if resends_at(http, looks) {
+                    let _ = http.send(s.wire).await;
+                }
             }
             None => {}
         }
@@ -1876,17 +1917,20 @@ async fn send_once(http: &Http, signed: &[u8], tx: &watch::Sender<Progress>) -> 
     Some((sig, wire))
 }
 
-/// Send one signed order or send, again every [`RESEND_EVERY`] until the
-/// chain says it is confirmed or failed, or its blockhash ends.
+/// Send one signed order or send, again every [`RESEND_EVERY`] (on the free
+/// endpoint, every other [`FREE_FOLLOW_EVERY`]) until the chain says it is
+/// confirmed or failed, or its blockhash ends.
 async fn send_polled(http: &Http, hashed: Instant, last_valid: u64, signed: Vec<u8>, tx: watch::Sender<Progress>) {
     let Some((sig, wire)) = send_once(http, &signed, &tx).await else {
         return;
     };
-    let mut every = tokio::time::interval(RESEND_EVERY);
+    let mut every = tokio::time::interval(follow_every(http));
     // Just sent: the first look is one period away.
     every.reset();
+    let mut looks = 0u32;
     loop {
         every.tick().await;
+        looks += 1;
         if let Ok(Some(st)) = http.status(&sig).await {
             let settled = st.err.is_some() || matches!(st.confirmation_status.as_deref(), Some("confirmed" | "finalized"));
             if settled {
@@ -1910,7 +1954,9 @@ async fn send_polled(http: &Http, hashed: Instant, last_valid: u64, signed: Vec<
                 }
             }
         }
-        let _ = http.send(&wire).await;
+        if resends_at(http, looks) {
+            let _ = http.send(&wire).await;
+        }
     }
 }
 
@@ -1995,6 +2041,18 @@ fn outcome(sig: &str, st: crate::rpc::SigStatus) -> Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_free_endpoint_follows_a_send_slower_and_resends_every_other_look() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let http = Http::new("https://node.invalid/".into());
+        assert_eq!(follow_every(&http), RESEND_EVERY);
+        assert!((1..=4).all(|n| resends_at(&http, n)));
+        http.set_free(true);
+        assert_eq!(follow_every(&http), FREE_FOLLOW_EVERY);
+        let resends: Vec<bool> = (1..=4).map(|n| resends_at(&http, n)).collect();
+        assert_eq!(resends, [false, true, false, true]);
+    }
 
     #[test]
     fn a_socket_message_is_read_once_its_frames_left_as_text() {

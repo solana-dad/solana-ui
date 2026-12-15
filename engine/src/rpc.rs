@@ -24,7 +24,7 @@ use crate::build::Blockhash;
 use crate::plan::{Plan, Refusal};
 
 /// `getMultipleAccounts` takes at most this many keys.
-const ACCOUNTS_PER_CALL: usize = 100;
+pub(crate) const ACCOUNTS_PER_CALL: usize = 100;
 /// Waits a call takes before its refusal goes to the caller.
 const TRIES: u32 = 4;
 
@@ -49,6 +49,8 @@ pub struct Http {
 
 /// The free endpoint's limit: one call a second, a burst of five.
 const FREE_RATE: f64 = 1.0;
+/// The pools of a market held on the free endpoint: its deepest.
+pub const FREE_POOLS: u32 = 16;
 const FREE_BURST: f64 = 5.0;
 
 /// A token bucket: `tokens` refill at `rate` a second up to `burst`.
@@ -410,11 +412,14 @@ impl Http {
         }
     }
 
-    /// A market's `token` and `pools` sections; `poolsLimit` at its maximum.
+    /// A market's `token` and `pools` sections: `poolsLimit` at its maximum,
+    /// or on the free endpoint [`FREE_POOLS`], whose accounts one call a
+    /// second reads in a few seconds.
     pub async fn market(&self, mint: &Address) -> Result<MarketPage, String> {
+        let limit = if self.is_free() { FREE_POOLS } else { 128 };
         self.call(
             "getMarket",
-            json!({"market": mint.to_string(), "include": ["token", "pools"], "poolsLimit": 128}),
+            json!({"market": mint.to_string(), "include": ["token", "pools"], "poolsLimit": limit}),
         )
         .await
     }
