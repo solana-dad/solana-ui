@@ -480,14 +480,17 @@ impl Desk {
                 .into_any_element(),
             None => ui::stat(label, fmt::NONE, None, p).into_any_element(),
         };
+        // A hub's own market is the few pools of two hubs: its liquidity,
+        // volume and trades are its markets', not those.
+        let own = hub_of(mint).is_none();
         let stats = h_flex()
             .flex_none()
             .gap(px(20.))
             .items_end()
             .child(figure("Price", price_usd.map(fmt::price_usd)))
-            .child(figure("Liquidity", state.and_then(|s| s.liquidity_usd).map(fmt::usd)))
-            .child(figure("Volume 24h", day.map(|c| fmt::usd(c.vol_usd))))
-            .child(figure("Trades 24h", day.map(|c| fmt::count(c.n))))
+            .child(figure("Liquidity", state.and_then(|s| s.liquidity_usd).filter(|_| own).map(fmt::usd)))
+            .child(figure("Volume 24h", day.filter(|_| own).map(|c| fmt::usd(c.vol_usd))))
+            .child(figure("Trades 24h", day.filter(|_| own).map(|c| fmt::count(c.n))))
             .child(figure("Age", deploy.map(|d| fmt::ago(d.time))));
         h_flex()
             .h(px(64.))
