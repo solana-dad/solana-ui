@@ -70,6 +70,25 @@ pub const USDC: Address = Address::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8
 /// Tether's USD.
 pub const USDT: Address = Address::from_str_const("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB");
 
+/// The hubs as text: their name, their mint, and the names a copy takes.
+const HUBS: [(&str, &str, &[&str]); 3] = [
+    ("SOL", "So11111111111111111111111111111111111111112", &["sol", "wsol", "solana", "wrapped sol", "wrapped solana"]),
+    ("USDC", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", &["usdc", "usd coin"]),
+    ("USDT", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", &["usdt", "tether", "tether usd"]),
+];
+
+/// The hub a token claims to be by its symbol or name when its mint is not
+/// that hub's: `Some("SOL")` for a token called SOL, wSOL or Solana that is
+/// not wSOL. Copies of SOL and the stablecoins, logo included, are a common
+/// bait in the launch lists.
+pub fn imitates(mint: &str, name: &str, symbol: &str) -> Option<&'static str> {
+    let norm = |s: &str| s.trim().trim_start_matches('$').trim().to_lowercase();
+    let (name, symbol) = (norm(name), norm(symbol));
+    HUBS.iter()
+        .find(|(_, hub, words)| mint != *hub && words.iter().any(|w| *w == symbol || *w == name))
+        .map(|(label, _, _)| *label)
+}
+
 /// Where a swap is, as [`Engine::swap`] reports it: `borrow()` reads it
 /// without waiting.
 pub type SwapWatch = watch::Receiver<Progress>;
@@ -89,5 +108,24 @@ mod tests {
         assert_eq!(WSOL.to_string(), "So11111111111111111111111111111111111111112");
         assert_eq!(USDC.to_string(), "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
         assert_eq!(USDT.to_string(), "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB");
+    }
+
+    /// A token called SOL, USDC or USDT on another mint is a copy; the hubs
+    /// themselves and the names that only contain the word are not.
+    #[test]
+    fn a_copy_of_sol_or_a_stablecoin_is_told_apart() {
+        let mints: Vec<&str> = HUBS.iter().map(|(_, m, _)| *m).collect();
+        assert_eq!(mints, [WSOL.to_string(), USDC.to_string(), USDT.to_string()]);
+        let copy = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+        assert_eq!(imitates(copy, "", "SOL"), Some("SOL"));
+        assert_eq!(imitates(copy, "Solana", "SOLANA"), Some("SOL"));
+        assert_eq!(imitates(copy, "dutt and dutter", " $sol "), Some("SOL"));
+        assert_eq!(imitates(copy, "USD Coin", "USDC"), Some("USDC"));
+        assert_eq!(imitates(copy, "Tether USD", "USD₮"), Some("USDT"));
+        assert_eq!(imitates(&WSOL.to_string(), "Wrapped SOL", "SOL"), None);
+        assert_eq!(imitates(&USDC.to_string(), "USD Coin", "USDC"), None);
+        assert_eq!(imitates(&USDT.to_string(), "USDT", "USDT"), None);
+        assert_eq!(imitates(copy, "Solana Kitten", "SOLKIT"), None);
+        assert_eq!(imitates(copy, "Jupiter", "JUP"), None);
     }
 }

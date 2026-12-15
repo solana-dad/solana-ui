@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use dad_desktop_engine::api::{Answer, BoardList, Change, MintState, Row, Stats, TapeEvent, Window};
 use dad_desktop_engine::meta::Links;
-use dad_desktop_engine::{Engine, Query, Tape};
+use dad_desktop_engine::{imitates, Engine, Query, Tape};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -933,6 +933,7 @@ Click to pause it there"
     ) -> AnyElement {
         let facts = self.facts(&r.id, r.token.as_ref());
         let (name, symbol) = (facts.name, facts.symbol);
+        let copy = imitates(&r.id, &name, &symbol);
         let (title, sub) = titled(name.clone(), symbol);
         let when = when(r);
         let age = fmt::now_ms() - when;
@@ -946,7 +947,7 @@ Click to pause it there"
         let socials = socials(self.links_of(r).as_ref(), p);
 
         // The address's, under the pointer only.
-        let names = names(title, sub, address_buttons(&r.id, ROW, p), p);
+        let names = names(title, sub, copy, address_buttons(&r.id, ROW, p), p);
 
         let traded = vol.is_some() || trades.is_some();
         let figures = h_flex()
@@ -1189,7 +1190,7 @@ pub(crate) fn address_buttons(mint: &str, row: &'static str, p: &Palette) -> Div
 }
 
 /// A row's names: its title, the line under it, then `address`.
-pub(crate) fn names(title: String, sub: Option<String>, address: Div, p: &Palette) -> Div {
+pub(crate) fn names(title: String, sub: Option<String>, copy: Option<&'static str>, address: Div, p: &Palette) -> Div {
     h_flex()
         .min_w_0()
         .gap(px(6.))
@@ -1204,8 +1205,15 @@ pub(crate) fn names(title: String, sub: Option<String>, address: Div, p: &Palett
                 .text_color(p.text)
                 .child(title),
         )
+        .when_some(copy, |d, hub| d.child(not_the_hub(hub, p)))
         .when_some(sub, |d, s| d.child(div().min_w_0().truncate().text_size(px(12.5)).text_color(p.muted).child(s)))
         .child(address)
+}
+
+/// The tag of a token that takes a hub's name ([`imitates`]): it is not
+/// SOL (or USDC, USDT), whatever its name and logo say.
+pub(crate) fn not_the_hub(hub: &'static str, p: &Palette) -> Div {
+    ui::badge_tone(format!("Not {hub}"), p.danger)
 }
 
 /// A row's link: opened in the browser, the row left alone.

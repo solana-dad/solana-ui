@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dad_desktop_engine::api::{Answer, BoardList, Row, Window};
-use dad_desktop_engine::{Engine, Query, Tape};
+use dad_desktop_engine::{imitates, Engine, Query, Tape};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -625,6 +625,7 @@ impl Desk {
     fn trend_row(&self, i: usize, r: &Row, window: Window, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let facts = self.facts(&r.id, r.token.as_ref());
         let (name, symbol) = (facts.name, facts.symbol);
+        let copy = imitates(&r.id, &name, &symbol);
         let (title, sub) = titled(name.clone(), symbol);
         let (vol, trades) = traded(r, window);
         let liq = r.state.as_ref().and_then(|s| s.liquidity_usd);
@@ -633,7 +634,7 @@ impl Desk {
 
         // The token's own links, and the address's under the pointer.
         let socials = socials(self.links_of(r).as_ref(), p);
-        let names = names(title, sub, address_buttons(&r.id, ROW, p).my(px(-4.)), p);
+        let names = names(title, sub, copy, address_buttons(&r.id, ROW, p).my(px(-4.)), p);
         let venue = venue_line(r);
         // Where it launched, or that it migrated (the launchpad is then on
         // the picture's flag); nothing spills into the next column.

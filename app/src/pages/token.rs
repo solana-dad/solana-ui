@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dad_desktop_engine::api::{Answer, Market, Row, Trade, TraderAgg};
-use dad_desktop_engine::{Address, Engine, Link, Query, Snapshot, Tape};
+use dad_desktop_engine::{imitates, Address, Engine, Link, Query, Snapshot, Tape};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit::component::input::Input;
@@ -26,7 +26,7 @@ use gpui_kit::component::{h_flex, v_flex, Sizable as _};
 use crate::carousel::carousel;
 use crate::chart::{ChartInput, ChartView};
 use crate::nav::Page;
-use crate::pages::monitor::{launchpad_flag, open_button, place, take, Heard};
+use crate::pages::monitor::{launchpad_flag, not_the_hub, open_button, place, take, Heard};
 use crate::prefs::Recent;
 use crate::shell::{pick, Desk};
 use crate::theme::{Pal, Palette};
@@ -521,6 +521,9 @@ impl Desk {
                             )
                             .when(symbol != name, |d| {
                                 d.child(div().flex_none().text_size(px(13.)).text_color(p.muted).child(symbol.to_string()))
+                            })
+                            .when_some(imitates(mint, name, symbol), |d, hub| {
+                                d.child(div().id("not-the-hub").tip(format!("A copy: {hub}'s mint is another")).child(not_the_hub(hub, p)))
                             }),
                     )
                     .child(
