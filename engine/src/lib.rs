@@ -68,7 +68,7 @@ pub const WSOL: Address = dad_token::address::WRAPPED_SOL_MINT;
 /// Circle's USD Coin.
 pub const USDC: Address = Address::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 /// Tether's USD.
-pub const USDT: Address = Address::from_str_const("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY5NcrA6fbHBpqUr");
+pub const USDT: Address = Address::from_str_const("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB");
 
 /// Where a swap is, as [`Engine::swap`] reports it: `borrow()` reads it
 /// without waiting.
@@ -76,3 +76,18 @@ pub type SwapWatch = watch::Receiver<Progress>;
 
 /// The channel the engine's answers come back on.
 pub use tokio::sync::watch;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stablecoins as their issuers minted them on chain: a hub mint
+    /// that names no account routes nothing and reads no balance, and the
+    /// real one is then refused in `poolSubscribe`'s `mints`.
+    #[test]
+    fn the_hub_mints_are_the_ones_on_chain() {
+        assert_eq!(WSOL.to_string(), "So11111111111111111111111111111111111111112");
+        assert_eq!(USDC.to_string(), "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+        assert_eq!(USDT.to_string(), "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB");
+    }
+}
