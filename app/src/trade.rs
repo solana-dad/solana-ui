@@ -138,6 +138,10 @@ pub struct Trade {
     /// Every leg as one swap: the price impact they make together, since
     /// they land one after the other.
     pub together: Option<Result<Route, NoRoute>>,
+    /// What the amount typed would get, in whole units of the other side,
+    /// when no wallet can pay it: quoted all the same, so the panel says it
+    /// before a wallet is funded.
+    pub preview: Option<f64>,
     /// The last order sent, a swap per wallet.
     pub swaps: Vec<Sending>,
     /// Its outcome already told in a toast.
@@ -162,6 +166,7 @@ impl Trade {
             legs: Vec::new(),
             skipped: Vec::new(),
             together: None,
+            preview: None,
             swaps: Vec::new(),
             told: true,
             picker: false,
@@ -335,6 +340,33 @@ impl Desk {
         (legs, skipped)
     }
 
+    /// What `text` would get when no wallet can pay it, in whole units of
+    /// the side it does not count: the amount quoted as if one could.
+    fn order_preview(&self, side: Side, token: Address, text: &str, counts: Counts) -> Option<f64> {
+        let counter = self.trade.counter;
+        let (input, output) = match side {
+            Side::Buy => (counter, token),
+            Side::Sell => (token, counter),
+        };
+        let (mode, counted, other) = match counts {
+            Counts::Spent => (Direction::ExactIn, input, output),
+            Counts::Got => (Direction::ExactOut, output, input),
+        };
+        let Amount::Each(amount) = self.engine.decimals(&counted).and_then(|d| read_amount(text, d))? else {
+            return None;
+        };
+        if amount == 0 {
+            return None;
+        }
+        let ask = Ask { input, output, amount, mode, slippage_bps: self.trade.slippage_bps, only_direct: false };
+        let r = self.engine.quote(&ask).ok()?;
+        let atoms = match counts {
+            Counts::Spent => r.out_amount,
+            Counts::Got => r.in_amount,
+        };
+        Some(atoms as f64 / 10f64.powi(self.engine.decimals(&other)? as i32))
+    }
+
     /// Every leg as one swap, when there are several.
     fn order_together(&self, legs: &[Leg]) -> Option<Result<Route, NoRoute>> {
         (legs.len() > 1).then(|| {
@@ -354,10 +386,15 @@ impl Desk {
         let text = self.amount.read(cx).value();
         let (legs, skipped) = self.order_legs(self.trade.side, token, &text, self.trade.counts());
         let together = self.order_together(&legs);
-        let changed = legs != self.trade.legs || skipped != self.trade.skipped || together != self.trade.together;
+        let preview = if legs.is_empty() { self.order_preview(self.trade.side, token, &text, self.trade.counts()) } else { None };
+        let changed = legs != self.trade.legs
+            || skipped != self.trade.skipped
+            || together != self.trade.together
+            || preview != self.trade.preview;
         self.trade.legs = legs;
         self.trade.skipped = skipped;
         self.trade.together = together;
+        self.trade.preview = preview;
         changed
     }
 
@@ -674,7 +711,16 @@ impl Desk {
         }
         let counts = t.counts();
         if let Err(why) = self.order_check(t.side, counts, symbol, &t.legs, &t.skipped, t.together.as_ref()) {
-            return (why, false);
+            // No wallet can pay: what the amount would get, all the same.
+            let counter = counter_label(&t.counter);
+            let other = match (t.side, counts) {
+                (Side::Buy, Counts::Spent) | (Side::Sell, Counts::Got) => symbol,
+                (Side::Sell, Counts::Spent) | (Side::Buy, Counts::Got) => counter,
+            };
+            return match t.preview {
+                Some(v) => (format!("{why} · ≈ {} {other}", fmt::num(v)), false),
+                None => (why, false),
+            };
         }
         let first = &t.legs[0];
         let counter = counter_label(&t.counter);
