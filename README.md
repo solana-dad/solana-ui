@@ -25,9 +25,6 @@ market data comes from [solana.dad](https://solana.dad).
   follows any wallet's trades, perps and launches.
 - **Send, receive, burn**, each on its own review.
 
-This repository was the TypeScript web app until December 2026; that code is
-kept on the [`legacy-ts`](../../tree/legacy-ts) branch.
-
 ## Build and run
 
 You need Rust (the version in `Cargo.toml`'s `rust-version` or newer, from
