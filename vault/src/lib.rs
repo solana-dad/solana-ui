@@ -50,4 +50,4 @@ pub use error::VaultError;
 pub use perp::{PerpAction, PerpOrder, PerpSide, PerpVenue};
 pub use send::{Outflow, Outgoing};
 pub use sign::{Policy, Summary};
-pub use store::{File, Kdf, Medium, Memory, Vault, WalletInfo};
+pub use store::{write_private, File, Kdf, Medium, Memory, Vault, WalletInfo};

@@ -80,7 +80,7 @@ Everything is in the app's data directory: `%APPDATA%\solana-ui`,
 | File | What it holds |
 | --- | --- |
 | `vault.json` | Your wallets, encrypted with your password. Back it up. |
-| `desktop.json` | Settings: the connection, the signer's caps, the theme, tabs, tracked wallets. In the clear; it holds no wallet key. |
+| `desktop.json` | Settings: the connection (your solana.dad key and RPC), the signer's caps, the theme, tabs, tracked wallets. In the clear but readable by you alone; it holds no wallet key. |
 | `tracker.json` | What tracked wallets did. |
 
 The vault opens at start: create it on the first run (a password of 8 or

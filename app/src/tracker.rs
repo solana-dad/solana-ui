@@ -374,13 +374,7 @@ impl Tracker {
         self.saved = Instant::now();
         let Some(path) = &self.path else { return };
         let Ok(json) = serde_json::to_vec(&self.stored()) else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        let _ = dad_desktop_engine::dad_vault::write_private(path, &json);
     }
 
     /// Written if something changed and the last write is old enough.

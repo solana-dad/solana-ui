@@ -319,9 +319,9 @@ impl Http {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| format!("{method} (your RPC): {}", crate::connection::mask_url(&e.to_string())))?;
+                .map_err(|e| format!("{method} (your RPC): {}", e.without_url()))?;
             let status = resp.status().as_u16();
-            let bytes = resp.bytes().await.map_err(|e| format!("{method} (your RPC): HTTP {status}: {e}"))?;
+            let bytes = resp.bytes().await.map_err(|e| format!("{method} (your RPC): HTTP {status}: {}", e.without_url()))?;
             if status == 429 && tries < TRIES {
                 tries += 1;
                 tokio::time::sleep(Duration::from_millis(500 << tries)).await;
@@ -368,7 +368,7 @@ impl Http {
             .json(body)
             .send()
             .await
-            .map_err(|e| format!("{method}: {e}"))?;
+            .map_err(|e| format!("{method}: {}", e.without_url()))?;
         let status = resp.status().as_u16();
         // Whole seconds, as the solana.dad server writes it.
         let retry_after = resp
@@ -380,7 +380,7 @@ impl Http {
         let body = resp
             .bytes()
             .await
-            .map_err(|e| format!("{method}: HTTP {status}: {e}"))?
+            .map_err(|e| format!("{method}: HTTP {status}: {}", e.without_url()))?
             .to_vec();
         Ok(Posted {
             status,
@@ -592,6 +592,19 @@ impl Http {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key is in the address's path: a call that fails on the way says
+    /// why without the address, so no message on screen shows the key.
+    #[tokio::test]
+    async fn a_failed_call_never_shows_the_key_in_its_address() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let http = Http::new("https://127.0.0.1:1/dad_s3cr3t".into());
+        let e = http.call::<Value>("getSlot", json!([])).await.unwrap_err();
+        assert!(e.starts_with("getSlot: ") && !e.contains("s3cr3t"), "{e}");
+        http.set_own_rpc(Some("http://127.0.0.1:1/t0k3n".into()));
+        let e = http.call::<Value>("getLatestBlockhash", json!([])).await.unwrap_err();
+        assert!(e.contains("(your RPC)") && !e.contains("t0k3n"), "{e}");
+    }
 
     #[test]
     fn the_free_endpoint_takes_five_at_once_then_one_a_second() {

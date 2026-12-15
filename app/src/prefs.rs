@@ -4,15 +4,16 @@
 //! theme, the sidebar and the wallets it picked to trade, the slippage, the
 //! recent markets, the pages open as tabs.
 //!
-//! The solana.dad key is in the clear there, as a CLI keeps its token: it
-//! reads data, never a wallet. The wallets' keys are in the vault,
+//! The solana.dad key is in the clear there, as a CLI keeps its token, in a
+//! file only its owner reads (`0600` on Unix): it reads data, never a
+//! wallet. The wallets' keys are in the vault,
 //! encrypted. An older file's `session` and `dev` (the 0fees.trade
 //! account's) are passed over and dropped at the next write; `dad.host`
 //! holds solana.dad's host for development, which no window shows.
 
 use std::path::{Path, PathBuf};
 
-use dad_desktop_engine::dad_vault::{device, Policy};
+use dad_desktop_engine::dad_vault::{device, write_private, Policy};
 use dad_desktop_engine::{settings_path, Config, Connection};
 use serde::{Deserialize, Serialize};
 
@@ -203,16 +204,11 @@ impl Prefs {
         clean_policy(self.max_fee_lamports, self.max_slippage_bps as u32)
     }
 
-    /// Written whole, through a file beside it.
+    /// Written whole, through a file beside it, readable by its owner alone:
+    /// it holds the solana.dad key.
     pub fn save(&self) {
         let Ok(json) = serde_json::to_vec_pretty(self) else { return };
-        if let Some(dir) = self.path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.path);
-        }
+        let _ = write_private(&self.path, &json);
     }
 
     /// The wallet file to open: the one Settings named, else the platform's.
@@ -325,6 +321,24 @@ mod tests {
         assert_eq!(back.dad, p.dad);
         assert_eq!(Prefs::read(br#"{"dad": {"key": "  ", "rpc": "node"}}"#).dad, Connection::default());
         assert_eq!(Prefs::read(b"not json").dad, Connection::default());
+    }
+
+    /// It holds the solana.dad key: its owner's alone, whatever the file
+    /// it replaces allowed.
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_are_written_for_their_owner_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("solana-ui-prefs-{}", std::process::id()));
+        let path = dir.join("desktop.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, b"{}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let dad = Connection { key: Some("k3y".into()), ..Connection::default() };
+        Prefs { path: path.clone(), dad, ..Prefs::default() }.save();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(Prefs::read(&std::fs::read(&path).unwrap()).dad.key.as_deref(), Some("k3y"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

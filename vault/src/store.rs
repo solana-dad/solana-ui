@@ -617,8 +617,10 @@ impl<M: Medium> Vault<M> {
 }
 
 /// Write `bytes` to `path` through a sibling temp file and one rename, so a
-/// crash leaves the old file or the new one, never half of either.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// crash leaves the old file or the new one, never half of either; on Unix
+/// the file is `0600`, its owner's alone. The app's settings, which hold the
+/// solana.dad key, are written the same way.
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
