@@ -554,15 +554,15 @@ impl Desk {
     }
 
     /// Feed the token's chart: its candles, the tape's trades, the vault's
-    /// wallets' own trades as marks, the launch and the migration, and the
-    /// market cap's factor (supply × SOL in USD) once both are known.
+    /// wallets' own trades as marks, the launch and the migration, the
+    /// market cap's factor (the supply) once known, and SOL's price now.
     pub fn token_chart_tick(&mut self, mint: &str, cx: &mut Context<Self>) {
         let Some(view) = self.token.chart.clone() else { return };
         let held = self.market(&Query::Token(mint.to_string()), Duration::from_secs(30));
         let m = market_in(&held);
         let deploy = m.and_then(|m| m.deploy());
         let supply = self.supply_of(mint, m);
-        let scale = supply.zip(self.engine.sol_usd()).map(|(s, u)| s * u);
+        let (scale, sol_usd) = (supply, self.engine.sol_usd());
         let launched_ms = deploy.map(|d| d.time);
         let migrated = m
             .and_then(|m| m.token.as_ref())
@@ -573,7 +573,7 @@ impl Desk {
         let engine = self.engine.clone();
         let trades = self.token.live.clone();
         view.update(cx, |v, cx| {
-            v.tick(&engine, ChartInput { scale, trades: &trades, mine: &mine, launched_ms, migrated }, cx)
+            v.tick(&engine, ChartInput { scale, sol_usd, trades: &trades, mine: &mine, launched_ms, migrated }, cx)
         });
     }
 

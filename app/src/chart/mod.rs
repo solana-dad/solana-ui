@@ -171,8 +171,11 @@ const SAVE_EVERY: Duration = Duration::from_secs(2);
 
 /// What the page hands the chart each tick.
 pub struct ChartInput<'a> {
-    /// The SOL price times this is shown (the market cap's factor), if known.
+    /// The dollar price times this is shown (the market cap's factor: the
+    /// supply), if known.
     pub scale: Option<f64>,
+    /// SOL in dollars now, for a bucket or a trade that carries no rate.
+    pub sol_usd: Option<f64>,
     /// The market's trades heard on the tape, newest first.
     pub trades: &'a [Trade],
     /// The active wallet's trades on this market, for the marks.
@@ -284,6 +287,7 @@ impl ChartView {
 
     /// Fetch, apply the tape, poll the timers; draw again when the chart asks.
     pub fn tick(&mut self, engine: &Engine, input: ChartInput<'_>, cx: &mut Context<Self>) {
+        self.feed.sol_usd = input.sol_usd;
         if let Some(scale) = input.scale {
             self.feed.set_scale(&mut self.chart, scale);
         }

@@ -16,9 +16,11 @@
 //! - **Marks**: the active wallet's own trades on their bars; the launch and
 //!   the migration on the time axis.
 //!
-//! Prices are the server's SOL prices times `scale`: the supply times SOL in
-//! USD once both are known, so the axis reads the market cap in dollars, as
-//! the token desk always did; 1 before.
+//! Prices are the server's SOL prices in dollars at what SOL was worth then:
+//! a bar at its bucket's USD volume over its SOL volume, a live trade at its
+//! own `priceUsd`; SOL's price now only where neither says. Times `scale`:
+//! the supply once known, so the axis reads the market cap in dollars, as the
+//! token desk always did; 1 before. A perp's prices are dollars already.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -112,8 +114,10 @@ pub struct ChartFeed {
     /// `Some("perp")` for a perp market.
     pub kind: Option<&'static str>,
     pub resolution: String,
-    /// The SOL price times this is what the chart shows.
+    /// The dollar price times this is what the chart shows: the supply.
     pub scale: f64,
+    /// SOL in dollars now, for a bucket or a trade that carries no rate.
+    pub sol_usd: Option<f64>,
     /// The newest page applied (its answer's identity).
     applied_latest: Option<usize>,
     /// The older page asked for, until it arrives.
@@ -132,6 +136,7 @@ impl ChartFeed {
             kind,
             resolution,
             scale: 1.,
+            sol_usd: None,
             applied_latest: None,
             pending: None,
             applied: HashSet::new(),
@@ -150,8 +155,31 @@ impl ChartFeed {
         })
     }
 
+    /// What one SOL was worth in a bucket: its USD volume over its SOL
+    /// volume, SOL's price now where it traded none; 1 for a perp, whose
+    /// prices are dollars.
+    fn rate(&self, c: &Candle) -> f64 {
+        if self.kind.is_some() {
+            return 1.;
+        }
+        match c.vol_sol {
+            Some(sol) if sol > 0. && c.vol_usd > 0. => c.vol_usd / sol,
+            _ => self.sol_usd.unwrap_or(1.),
+        }
+    }
+
+    /// A trade's price in dollars: its own `priceUsd`, else its SOL price at
+    /// SOL's price now; a perp's as it is.
+    fn trade_usd(&self, t: &Trade) -> f64 {
+        match (self.kind, t.price_usd > 0.) {
+            (Some(_), _) => t.price,
+            (None, true) => t.price_usd,
+            (None, false) => t.price * self.sol_usd.unwrap_or(1.),
+        }
+    }
+
     fn bar(&self, c: &Candle) -> Bar {
-        let s = self.scale;
+        let s = self.scale * self.rate(c);
         Bar {
             time: c.t as f64,
             open: c.o * s,
@@ -184,8 +212,9 @@ impl ChartFeed {
         chart.reset_data();
     }
 
-    /// Another price scale (the market cap became known, or SOL moved): the
-    /// bars are scaled in place, the view stays.
+    /// Another price scale (the supply became known, or changed): the bars
+    /// are scaled in place, the view stays. SOL moving changes none of them:
+    /// each is at its own time's rate.
     pub fn set_scale(&mut self, chart: &mut Chart, scale: f64) {
         if !(scale.is_finite() && scale > 0.) || (scale / self.scale - 1.).abs() < 0.02 {
             return;
@@ -267,7 +296,7 @@ impl ChartFeed {
                 }
             }
             let open = bucket_start(t.time, &self.resolution) as f64;
-            let price = t.price * self.scale;
+            let price = self.trade_usd(t) * self.scale;
             let bar = match chart.last_given_bar() {
                 Some(last) if open == last.time => Bar {
                     high: last.high.max(price),
@@ -363,6 +392,30 @@ mod tests {
         assert_eq!(bucket_ms("5S"), 5_000);
         assert_eq!(bucket_ms("240"), 4 * 3_600_000);
         assert_eq!(bucket_ms("1D"), 86_400_000);
+    }
+
+    /// A bar is in dollars at what SOL was worth in its own bucket, not at
+    /// today's price; a live trade at its own.
+    #[test]
+    fn a_bar_is_priced_at_its_own_buckets_sol_price() {
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs();
+        let mut feed = ChartFeed::new("mint".into(), None, "60".into());
+        feed.scale = 1_000.;
+        feed.sol_usd = Some(200.);
+        // A week ago SOL was worth $100.
+        let then = Candle { t: 0, o: 0.001, h: 0.003, l: 0.001, c: 0.002, vol_usd: 300., vol_sol: Some(3.) };
+        let bar = feed.bar(&then);
+        assert!(near(bar.open, 100.) && near(bar.high, 300.) && near(bar.close, 200.), "{bar:?}");
+        // A bucket that says nothing of SOL: SOL's price now.
+        assert!(near(feed.bar(&Candle { vol_sol: None, ..then }).open, 200.));
+        let trade = Trade { price: 0.002, price_usd: 0.25, ..Trade::default() };
+        assert!(near(feed.trade_usd(&trade) * feed.scale, 250.));
+        assert!(near(feed.trade_usd(&Trade { price_usd: 0., ..trade.clone() }), 0.4));
+        // A perp's prices are dollars already.
+        let mut perp = ChartFeed::new("perp".into(), Some("perp"), "60".into());
+        perp.sol_usd = Some(200.);
+        assert!(near(perp.bar(&Candle { vol_sol: None, ..then }).open, 0.001));
+        assert!(near(perp.trade_usd(&trade), 0.002));
     }
 
     #[test]

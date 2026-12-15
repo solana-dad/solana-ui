@@ -143,7 +143,7 @@ impl Desk {
         let engine = self.engine.clone();
         let trades = self.perps.live.clone();
         view.update(cx, |v, cx| {
-            v.tick(&engine, ChartInput { scale: None, trades: &trades, mine: &[], launched_ms: None, migrated: None }, cx)
+            v.tick(&engine, ChartInput { scale: None, sol_usd: None, trades: &trades, mine: &[], launched_ms: None, migrated: None }, cx)
         });
     }
 

@@ -413,6 +413,10 @@ pub struct Candle {
     pub c: f64,
     #[serde(default)]
     pub vol_usd: f64,
+    /// The bucket's SOL volume: with `vol_usd`, what SOL was worth in it.
+    /// `None` on a perp.
+    #[serde(default)]
+    pub vol_sol: Option<f64>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
