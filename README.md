@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="app/assets/brand/solana-ui.png" width="96" alt="solana-ui" />
-</p>
-
 # solana-ui
 
 A desktop app to trade, track and manage Solana wallets. Native, in Rust
