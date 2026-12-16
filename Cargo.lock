@@ -1455,7 +1455,7 @@ dependencies = [
 [[package]]
 name = "dad-assembler"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-num",
  "dad-search",
@@ -1479,7 +1479,7 @@ dependencies = [
 [[package]]
 name = "dad-decode"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "solana-address",
 ]
@@ -1529,7 +1529,7 @@ dependencies = [
 [[package]]
 name = "dad-frame"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-venue",
  "dad-wire",
@@ -1540,12 +1540,12 @@ dependencies = [
 [[package]]
 name = "dad-num"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 
 [[package]]
 name = "dad-search"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-num",
  "dad-token",
@@ -1556,7 +1556,7 @@ dependencies = [
 [[package]]
 name = "dad-token"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-venue",
  "dad-wire",
@@ -1565,7 +1565,7 @@ dependencies = [
 [[package]]
 name = "dad-tx"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-frame",
  "dad-token",
@@ -1616,7 +1616,7 @@ dependencies = [
 [[package]]
 name = "dad-venue"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-num",
  "dad-wire",
@@ -1627,7 +1627,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-heaven"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-num",
@@ -1638,7 +1638,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-meteora-damm-v1"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-num",
@@ -1649,7 +1649,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-meteora-damm-v2"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-frame",
@@ -1662,7 +1662,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-meteora-dbc"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-frame",
@@ -1675,7 +1675,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-meteora-dlmm"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-num",
@@ -1686,7 +1686,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-moonit"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-frame",
@@ -1700,7 +1700,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-orca-whirlpool"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-num",
@@ -1711,7 +1711,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-pumpfun"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-frame",
@@ -1724,7 +1724,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-pumpswap"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-frame",
@@ -1737,7 +1737,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-raydium-clmm"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-num",
@@ -1748,7 +1748,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-raydium-cpmm"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-frame",
@@ -1761,7 +1761,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-raydium-launchlab"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-frame",
@@ -1774,7 +1774,7 @@ dependencies = [
 [[package]]
 name = "dad-venue-raydium-v4"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 dependencies = [
  "dad-decode",
  "dad-frame",
@@ -1787,7 +1787,7 @@ dependencies = [
 [[package]]
 name = "dad-wire"
 version = "0.1.0"
-source = "git+https://github.com/solana-dad/router?rev=046037b8ec417cb488a60231cdd99b42c7305a17#046037b8ec417cb488a60231cdd99b42c7305a17"
+source = "git+https://github.com/solana-dad/router?rev=3a80c8f46521b72805c576a6cbf26f7dd0693877#3a80c8f46521b72805c576a6cbf26f7dd0693877"
 
 [[package]]
 name = "darling"
