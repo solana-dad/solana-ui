@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn the_settings_are_written_for_their_owner_alone() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("solana-ui-prefs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("terminal-prefs-{}", std::process::id()));
         let path = dir.join("desktop.json");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&path, b"{}").unwrap();

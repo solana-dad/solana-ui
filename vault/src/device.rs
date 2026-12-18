@@ -44,10 +44,13 @@ use crate::VaultError;
 
 /// The app's directory in the platform's data directory: the wallet file,
 /// `desktop.json` and the rest beside it.
-pub const DATA_DIR: &str = "solana-ui";
-/// Its names before the app was solana-ui, the latest first: the first one
+/// Named after the repository (solana-dad/terminal), not the bare app name: a
+/// folder called `terminal` in the platform's data directory could be another
+/// program's.
+pub const DATA_DIR: &str = "solana-dad-terminal";
+/// Its names before the app was terminal, the latest first: the first one
 /// there is moved once to [`DATA_DIR`] ([`migrate_data_dir`]).
-pub const OLD_DATA_DIRS: [&str; 2] = ["0fees.trade", "solana.dad"];
+pub const OLD_DATA_DIRS: [&str; 3] = ["solana-ui", "0fees.trade", "solana.dad"];
 
 /// The platform's data directory: `%APPDATA%`, `~/Library/Application
 /// Support`, `$XDG_DATA_HOME` or `~/.local/share`.
@@ -118,9 +121,10 @@ pub fn migrate_data_dir() -> Migration {
 }
 
 /// The wallet file in the app's data directory ([`data_dir_in`] of the
-/// platform's: `%APPDATA%\solana-ui`, `~/Library/Application
-/// Support/solana-ui`, `$XDG_DATA_HOME/solana-ui` or
-/// `~/.local/share/solana-ui`), unless the app's settings name another.
+/// platform's: `%APPDATA%\solana-dad-terminal`, `~/Library/Application
+/// Support/solana-dad-terminal`, `$XDG_DATA_HOME/solana-dad-terminal` or
+/// `~/.local/share/solana-dad-terminal`), unless the app's settings name
+/// another.
 pub fn default_path() -> PathBuf {
     data_dir_in(&platform_dir()).join("vault.json")
 }
@@ -804,6 +808,25 @@ mod tests {
         assert_eq!(m, Migration::Moved { from: latest, to: base.join(DATA_DIR) });
         assert!(oldest.exists(), "an older directory is left alone");
         assert_eq!(migrate_data_dir_in(&base), Migration::None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_solana_ui_data_dir_becomes_terminals_whole() {
+        let base = base("renamed");
+        let ui = base.join("solana-ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(ui.join("vault.json"), b"{}").unwrap();
+        std::fs::write(ui.join("desktop.json"), b"{}").unwrap();
+        // An older name still there is not the one in use.
+        std::fs::create_dir_all(base.join(OLD_DATA_DIRS[1])).unwrap();
+        assert_eq!(data_dir_in(&base), ui);
+        let m = migrate_data_dir_in(&base);
+        let new = base.join("solana-dad-terminal");
+        assert_eq!(m, Migration::Moved { from: ui.clone(), to: new.clone() });
+        assert!(!ui.exists());
+        assert!(new.join("vault.json").exists() && new.join("desktop.json").exists());
+        assert_eq!(data_dir_in(&base), new);
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -1,4 +1,4 @@
-# solana-ui
+# terminal
 
 A desktop app to trade, track and manage Solana wallets. Native, in Rust
 ([GPUI](https://www.gpui.rs)), for Windows, macOS and Linux. Everything runs on
@@ -27,12 +27,12 @@ You need Rust (the version in `Cargo.toml`'s `rust-version` or newer, from
 [rustup](https://rustup.rs)) and git.
 
 ```sh
-git clone https://github.com/solana-dad/solana-ui
-cd solana-ui
+git clone https://github.com/solana-dad/terminal
+cd terminal
 cargo run --release -p dad-desktop
 ```
 
-The binary is `target/release/solana-ui` (`solana-ui.exe` on Windows).
+The binary is `target/release/terminal` (`terminal.exe` on Windows).
 Cargo fetches the route search, the venues and the transaction build from
 [solana-dad/router](https://github.com/solana-dad/router), at the revision
 `Cargo.toml` pins.
@@ -66,9 +66,12 @@ In **Settings › Connection**:
 
 ## Your data
 
-Everything is in the app's data directory: `%APPDATA%\solana-ui`,
-`~/Library/Application Support/solana-ui`, or `$XDG_DATA_HOME/solana-ui`
-(`~/.local/share/solana-ui`):
+Everything is in the app's data directory: `%APPDATA%\solana-dad-terminal`,
+`~/Library/Application Support/solana-dad-terminal`, or
+`$XDG_DATA_HOME/solana-dad-terminal` (`~/.local/share/solana-dad-terminal`).
+The app was called solana-ui before: at its first start, a `solana-ui` folder
+in the same place (or one of the app's older names) becomes this one, moved
+whole, so the vault, the settings and the tracked wallets carry over.
 
 | File | What it holds |
 | --- | --- |
@@ -95,7 +98,7 @@ whatever asked for it.
 | `dad-vault` | `vault/` | The signing device: the encrypted wallet file, the signer that reads and signs swaps, perp orders, sends and burns, and the thread that holds the keys |
 | `dad-desktop-engine` | `engine/` | The book (pools, accounts, hub), the route, the build, the runtime that keeps them and sends what the device signed, the connection |
 | `dad-chart` | `chart/` | The chart: [raze-charts](https://github.com/razedotbot/raze-charts)' financial widget (MIT), ported to Rust |
-| `dad-desktop` | `app/` | The window (binary `solana-ui`) |
+| `dad-desktop` | `app/` | The window (binary `terminal`) |
 
 Checks:
 

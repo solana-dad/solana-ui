@@ -45,12 +45,12 @@ pub fn register_fonts(cx: &App) {
     }
 }
 
-/// solana-ui's mark, 256 px a side: the violet to green tile.
-pub const BRAND_PNG: &[u8] = include_bytes!("../assets/brand/solana-ui.png");
+/// terminal's mark, 256 px a side: the violet to green tile.
+pub const BRAND_PNG: &[u8] = include_bytes!("../assets/brand/terminal.png");
 
 static BRAND: OnceLock<Arc<Image>> = OnceLock::new();
 
-/// solana-ui's mark, made once, kept for the run.
+/// terminal's mark, made once, kept for the run.
 pub fn brand() -> Arc<Image> {
     BRAND.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, BRAND_PNG.to_vec()))).clone()
 }

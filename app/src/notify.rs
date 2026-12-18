@@ -9,7 +9,7 @@
 pub fn show(title: String, body: String) {
     let spawned = std::thread::Builder::new().name("notify".into()).spawn(move || {
         let shown = notify_rust::Notification::new()
-            .appname("solana-ui")
+            .appname("terminal")
             .summary(&title)
             .body(&body)
             .show();

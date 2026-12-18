@@ -1,7 +1,7 @@
 [package]
 name = "dad-desktop-engine"
 version = "0.1.1"
-description = "solana-ui engine: the pool streams held locally, the route, the build, the signature"
+description = "terminal engine: the pool streams held locally, the route, the build, the signature"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

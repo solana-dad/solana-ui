@@ -604,7 +604,7 @@ impl Desk {
         let tab = SettingsTab::About;
         let app = Rows::new(q, tab, "Application", &p)
             .row(
-                "solana-ui",
+                "terminal",
                 "Trade, track and manage Solana wallets, with 0 platform fees. Everything runs on this computer; data from solana.dad.",
                 h_flex()
                     .gap(px(10.))

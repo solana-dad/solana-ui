@@ -1,4 +1,4 @@
-# solana-ui: a desktop trading app for Solana, in Rust (GPUI).
+# terminal: a desktop trading app for Solana, in Rust (GPUI).
 #
 # Pools, quotes, routes, swap builds and the `swap` program's wire come from
 # the router's crates (solana-dad/router), pinned at one commit.

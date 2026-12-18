@@ -1,4 +1,4 @@
-//! **solana-ui**, the desktop app: the old app's rooms
+//! **terminal**, the desktop app: the old app's rooms
 //! (Monitor, Discover, Perpetuals, Portfolio, a token's desk) in one
 //! shell, with the vault's wallets in the sidebar. Quotes and swaps are
 //! routed and built on this machine on the book the streams keep
@@ -46,7 +46,7 @@ use gpui_kit::*;
 
 fn main() {
     // Before anything reads the data directory: an older name's becomes
-    // solana-ui's, moved whole, once.
+    // terminal's, moved whole, once.
     let moved = device::migrate_data_dir();
     match &moved {
         device::Migration::None => {}
@@ -90,11 +90,11 @@ fn main() {
                 ))),
                 window_min_size: Some(size(px(zoom::MIN_W), px(zoom::MIN_H))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("solana-ui".into()),
+                    title: Some("terminal".into()),
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(14.), px(14.))),
                 }),
-                app_id: Some("solana-ui".into()),
+                app_id: Some("solana-dad-terminal".into()),
                 icon: assets::window_icon(),
                 app_owns_titlebar_drag: true,
                 ..Default::default()

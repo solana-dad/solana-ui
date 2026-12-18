@@ -1,7 +1,7 @@
 //! The palette, in a Linear-like language:
 //! a near-black ladder that barely moves (a near-white one on light),
 //! hairlines doing the structure, a text ladder of four steps, and the
-//! solana-ui's violet spent almost nowhere: the one primary action of a
+//! terminal's violet spent almost nowhere: the one primary action of a
 //! view, the focus outline, links, the live state. Up and down are the
 //! semantic success and danger, fixed per theme. The same colors are handed
 //! to gpui-component so its inputs and popovers match.
@@ -30,7 +30,7 @@ pub struct Palette {
     pub muted: Hsla,
     /// Meta: placeholders, units, timestamps, disabled words.
     pub faint: Hsla,
-    /// The accent, solana-ui's violet. Spend it almost nowhere.
+    /// The accent, terminal's violet. Spend it almost nowhere.
     pub accent: Hsla,
     /// The letters on an accent fill.
     pub accent_ink: Hsla,
@@ -70,7 +70,7 @@ fn ca(hex: u32) -> Hsla {
 
 impl Palette {
     pub fn dark() -> Palette {
-        // solana-ui's violet, from the logo's gradient (#9945FF), lifted to
+        // terminal's violet, from the logo's gradient (#9945FF), lifted to
         // read on the near-black canvas.
         let accent = c(0xa77bff);
         Palette {

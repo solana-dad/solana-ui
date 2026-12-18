@@ -124,7 +124,7 @@ impl Desk {
                             .text_size(px(12.))
                             .text_color(p.muted)
                             .child(ui::icon(icon).size(px(12.)).text_color(p.muted))
-                            .child("solana-ui"),
+                            .child("terminal"),
                     )
                     .child(
                         div()

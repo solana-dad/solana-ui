@@ -168,7 +168,7 @@ fn client() -> &'static reqwest::Client {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
             .connect_timeout(Duration::from_secs(6))
-            .user_agent("solana-ui")
+            .user_agent("terminal")
             .build()
             .unwrap_or_default()
     })
