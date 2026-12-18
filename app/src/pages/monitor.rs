@@ -1216,11 +1216,14 @@ pub(crate) fn not_the_hub(hub: &'static str, p: &Palette) -> Div {
     ui::badge_tone(format!("Not {hub}"), p.danger)
 }
 
-/// A row's link: opened in the browser, the row left alone.
+/// A row's link: opened in the browser, the row left alone. Web addresses
+/// only: a token's links are its creator's words.
 pub(crate) fn open_button(id: &'static str, icon: &str, label: impl Into<SharedString>, url: String, p: &Palette) -> Stateful<Div> {
     icon_button(id, icon, label, p).on_click(move |_, _, cx| {
         cx.stop_propagation();
-        cx.open_url(&url);
+        if dad_desktop_engine::connection::web_url(&url) {
+            cx.open_url(&url);
+        }
     })
 }
 

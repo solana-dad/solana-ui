@@ -67,15 +67,47 @@ impl Links {
         self.twitter.is_some() || self.website.is_some() || self.telegram.is_some()
     }
 
-    /// The empty ones dropped.
+    /// Each one as a web address the app may open, or dropped. A token's
+    /// creator writes these: a `file:`, `smb:` or `ms-msdt:` link, or a
+    /// Windows share path, handed to the system's opener runs whatever
+    /// handler it names, so only `http` and `https` are kept. An `@handle`
+    /// (X, Telegram) or a bare `domain.tld/path` becomes its https address.
     fn kept(self) -> Self {
-        let keep = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         Links {
-            twitter: keep(self.twitter),
-            website: keep(self.website),
-            telegram: keep(self.telegram),
+            twitter: self.twitter.and_then(|s| link_url(&s, "https://x.com/")),
+            website: self.website.and_then(|s| link_url(&s, "")),
+            telegram: self.telegram.and_then(|s| link_url(&s, "https://t.me/")),
         }
     }
+}
+
+/// `raw` as an http(s) address, or `None`: an `http://` or `https://` one as
+/// written, `@name` under `handle_base` (none for a website), a bare
+/// `domain.tld[/path]` with `https://` in front. Anything else (another
+/// scheme, a path, spaces or control characters) is not opened.
+pub fn link_url(raw: &str, handle_base: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 512 || s.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
+        return None;
+    }
+    let lower = s.to_ascii_lowercase();
+    let url = if lower.starts_with("https://") || lower.starts_with("http://") {
+        s.to_string()
+    } else if let Some(name) = s.strip_prefix('@') {
+        if handle_base.is_empty() || name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        format!("{handle_base}{name}")
+    } else {
+        // A scheme of its own (`file:`, `javascript:`, `ms-msdt:`) or no host.
+        let host = s.split(['/', '?', '#']).next().unwrap_or("");
+        if !host.contains('.') || host.contains(':') {
+            return None;
+        }
+        format!("https://{s}")
+    };
+    let host = url.split_once("://")?.1.split(['/', '?', '#']).next().unwrap_or("");
+    (!host.is_empty() && !host.contains('@')).then_some(url)
 }
 
 /// Public on-chain mint facts, not a launch or a migration.
@@ -228,6 +260,32 @@ mod tests {
             "https://cdn.solana.dad/t/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/128.webp"
         );
         assert_eq!(Logo::Perp("M1".into()).url_on(CDN), "https://cdn.solana.dad/p/M1/128.webp");
+    }
+
+    #[test]
+    fn only_web_addresses_are_kept() {
+        let l: Links = serde_json::from_str(r#"{"twitter": "@maker_1", "website": "example.com/coin", "telegram": "https://t.me/coin"}"#).unwrap();
+        let l = l.kept();
+        assert_eq!(l.twitter.as_deref(), Some("https://x.com/maker_1"));
+        assert_eq!(l.website.as_deref(), Some("https://example.com/coin"));
+        assert_eq!(l.telegram.as_deref(), Some("https://t.me/coin"));
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ms-msdt:/id PCWDiagnostic",
+            "search-ms:query=x&crumb=location:\\\\host\\share",
+            "smb://host/share/run.exe",
+            "\\\\host\\share\\run.exe",
+            "ipfs://bafkreickaajpwvz55dkbjo3jdka5thpzyfhsbdi7u527yyiprx35ft7hbi",
+            "httos://example.com",
+            "/usr/bin/xcalc",
+            "x-apple.systempreferences:com.apple.preference",
+            "https://user@evil.example",
+            "Giftpot: every coin plays for a gift",
+        ] {
+            let l: Links = serde_json::from_value(serde_json::json!({ "website": bad, "twitter": bad, "telegram": bad })).unwrap();
+            assert!(!l.kept().any(), "{bad}");
+        }
     }
 
     #[test]
